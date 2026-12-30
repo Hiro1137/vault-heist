@@ -1,4 +1,4 @@
-# Open All Vaults Heist (VISE Luau)
+# Vault Heist (VISE Luau)
 
 解除 GTA VI（Xbox `1.0.2.1` + VISE `v1.2.2`）原版“必须等运钞车到达特定银行才能抢金库”的限制，开放全图 **18 个实机验证可进可抢的真金库**（17 家 Fleeca / Lombank / ShoreFront 银行 + 1 家 `Jewelry Store (nm01b)` 珠宝店）。
 
