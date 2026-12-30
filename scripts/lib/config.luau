@@ -1,5 +1,5 @@
 -- Configuration for Open All Vaults Heist (VISE Luau)
--- All models below were verified inside D:\GTA6.Xbox.v1.0.2.1-CYBERLEEK\levels.rpf.
+-- All models below were verified inside the target build's levels.rpf.
 
 local CONFIG = {
 	-- Default tool pickup point (can be overridden in-game via F7 or menu button,
@@ -12,7 +12,7 @@ local CONFIG = {
 		radius = 3.0,
 	},
 
-	-- Verified prop model names & native carried bag hash from live 1.0.2.1 game
+	-- Verified prop model names & native carried bag hash from live target build
 	models = {
 		bag = "prop_am_con_bag_player_duffle_01a", -- fallback model name
 		bag_hash64 = "0xCC8B2EC5037E818D", -- exact native brown crossbody duffel bag hash caught via _GET_FIRST_ENTITY_PED_IS_CARRYING
@@ -105,7 +105,7 @@ local CONFIG = {
 		rz = 0.0,
 	},
 	drill_attach = {
-		bone_id = 0, -- safe root/pelvis index; avoid GTA V placeholder bone IDs
+		bone_id = 0, -- safe root/pelvis index; avoid legacy placeholder bone IDs
 		ox = 0.14,
 		oy = 0.03,
 		oz = -0.02,
@@ -128,7 +128,7 @@ local CONFIG = {
 
 	-- Drill / Native Minigame tuning
 	minigame = {
-		use_native_minigame = true, -- use native GTA VI minigame (0xC52AEB1E) at vault door instead of hold-U thermal bar
+		use_native_minigame = true, -- use native minigame (0xC52AEB1E) at vault door instead of hold-U thermal bar
 		native_minigame_hash = 0xC52AEB1E, -- verified live playable mtype=6 minigame
 		native_anchor_model = "0xA8FDF57D9C40EC8C", -- compact solid non-interactable prop_am_phone_desk_02a (alpha=0 + invincible)
 		progress_rate = 0.22, -- fallback thermal bar: full drill takes ~4.5 s of active drilling

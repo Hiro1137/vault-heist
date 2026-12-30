@@ -2,7 +2,7 @@
 -- VISE Shared Interaction Prompt Module (`scripts/lib/prompt_helpers.luau`)
 -- The game's own world interaction prompt (the "Y  BUY GUMBALL ($1)" kind) with
 -- your own words, at a world position or on an entity (an object, vehicle or
--- ped), for GTA VI 1.0.2.1 (VISE C ABI 1.1).
+-- ped), for the target build (VISE C ABI 1.1).
 -- Loadable via `local Prompt = require("prompt_helpers")`.
 --
 --   local id = Prompt.at(x, y, z, "OPEN CRATE")      -- at a world position
@@ -22,7 +22,7 @@
 --       offset_flag = true the vector is an offset from the entity.
 --   VISE::_SET_INTERACTION_PROMPT_TEXT(id, text): the words ("" = the button
 --       only). Offered when the game's profile has hooks.interaction_text
---       (profiles/1.0.2.1.json does); without it the prompt has no words.
+--       (profiles/target-build.json does); without it the prompt has no words.
 --   PLAYER::_GRANT_INTERACTION(id): the prompt shows once granted.
 --   PLAYER::_GET_HAS_INTERACTION_BEEN_COMPLETED(id): true when pressed.
 --   PLAYER::_UNREGISTER_STANDALONE_INTERACTION(id): removes it.
@@ -36,7 +36,7 @@
 
 local Prompt = {}
 
--- A plain press prompt definition in game 1.0.2.1.
+-- A plain press prompt definition in the target build.
 Prompt.DEFINITION = 0x86466347
 -- Longest text in bytes (UTF-8).
 Prompt.MAX_TEXT = 255

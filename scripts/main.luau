@@ -744,11 +744,11 @@ end
 
 local function trigger_alarm_and_wanted(ped: any, site)
 	if ped then
-		-- GTA VI 1.0.2.1: wanted natives use ped handle ABI (not player index)
+		-- Target build: wanted natives use ped handle ABI (not player index)
 		local ok_w = pcall(vise.native.call, "PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32,b->", ped, site.wanted_level, false)
 		log_msg(string.format("Alarm triggered at %s -> wanted=%d (ok=%s)", site.name, site.wanted_level, tostring(ok_w)))
 	end
-	-- Try original GTA VI robbery-site alarm native (verified ABI: v3,f32,i32,i32->u32 and u32,h->)
+	-- Try original robbery-site alarm native (verified ABI: v3,f32,i32,i32->u32 and u32,h->)
 	if CONFIG.hooks.use_native_robbery_site_alarm and vise.native.resolve("SCRIPT::_TRIGGER_ROBBERY_SITE_ALARM") ~= nil then
 		local ok_site, site_handle = pcall(
 			vise.native.call,

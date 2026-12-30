@@ -1,11 +1,13 @@
-# Vault Heist (VISE Luau)
+# Vault Heist（VISE Luau）
 
-解除 GTA VI（Xbox `1.0.2.1` + VISE `v1.2.2`）原版“必须等运钞车到达特定银行才能抢金库”的限制，开放全图 **18 个实机验证可进可抢的真金库**（17 家 Fleeca / Lombank / ShoreFront 银行 + 1 家 `Jewelry Store (nm01b)` 珠宝店）。
+[English](README.en.md)
+
+解除原版“必须等运钞车到达特定银行才能抢金库”的限制，开放全图 **18 个实机验证可进可抢的真金库**（17 家银行 + 1 家 `Jewelry Store (nm01b)` 珠宝店）。
 
 ## 核心特性
 
 - **免前置直接开钻**：靠近任意金库门自动在门洞正中弹出原生 `[F] DRILL VAULT` 提示，门已开时自动隐藏。
-- **原生连按小游戏**：接入 GTA VI 原生 `mtype=6` 小游戏（`0xC52AEB1E`），隐形无敌锚点自动对齐密码锁中心并自适应站位距离，进度条从 `0%` 平滑推进到 `100%`。
+- **原生连按小游戏**：接入原版 `mtype=6` 小游戏（`0xC52AEB1E`），隐形无敌锚点自动对齐密码锁中心并自适应站位距离，进度条从 `0%` 平滑推进到 `100%`。
 - **金库门全程锁死防回弹**：钻开后门自动甩开并锁死在全开状态，逃脱与推撞均不会自己关上。
 - **10 ~ 30 秒随机延迟原生警报**：全图非原生银行均通过真实原生抢劫点接口拉响银行警报与通缉星。
 - **100% 原生 `[F] 带标记的钞票`**：
@@ -16,10 +18,10 @@
 
 ## 安装方式
 
-将整个 `open_all_vaults` 文件夹复制到 VISE 的 `packages` 目录即可（启用热重载会自动加载）：
+将整个 `open_all_vaults` 文件夹复制到运行器的 `packages` 目录即可（启用热重载会自动加载）：
 
 ```text
-<Suspect>/native/native/packages/open_all_vaults/
+<runner>/native/native/packages/open_all_vaults/
 ```
 
 ## 目录结构
@@ -27,13 +29,14 @@
 ```text
 open_all_vaults/
 ├── vise.mod.json                 # VISE 单目录包清单 (v1.0.0)
-├── README.md
+├── README.md                     # 中文文档
+├── README.en.md                  # English documentation
 └── scripts/
     ├── main.luau                 # 主状态机、原生小游戏、延时警报与原生推车刷钱
     └── lib/
         ├── config.luau           # 键位自定义、冷却、警报延迟与模型配置
         ├── vault_catalog.luau    # 18 个实机验证金库精确门坐标
-        └── prompt_helpers.luau   # VISE 原生世界交互提示封装
+        └── prompt_helpers.luau   # 原生世界交互提示封装
 ```
 
 ## 按键与自定义配置（`scripts/lib/config.luau`）
