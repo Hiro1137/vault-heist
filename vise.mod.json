@@ -1,0 +1,8 @@
+{
+  "schema": "vise.mod.v1",
+  "id": "open_all_vaults",
+  "name": "Open All Vaults Heist",
+  "version": "1.0.0",
+  "entry": "scripts/main.luau",
+  "load_order": 0
+}
