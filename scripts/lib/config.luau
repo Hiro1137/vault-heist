@@ -133,6 +133,21 @@ local CONFIG = {
 		["186596010_1"] = true, -- ShoreFront Bank (sb47_2) - confirmed native [F] 带标记的钞票
 	},
 
+	-- Prompt language: "auto" (follow game UI language), "zh" (Chinese), or "en" (English)
+	prompt_language = "auto",
+	prompts = {
+		zh = {
+			drill_vault = "切割金库",
+			grab_cash = "拿取带标记的钞票",
+			grab_jewelry = "拿取珠宝",
+		},
+		en = {
+			drill_vault = "CUT VAULT",
+			grab_cash = "GRAB MARKED CASH",
+			grab_jewelry = "GRAB JEWELRY",
+		},
+	},
+
 	-- Keys (chosen to avoid Suspect bindings.ini: F1/F4/F5/F6/F8/F10, E, F, Backspace)
 	key_interact = "U",
 	key_abort = "P", -- customizable reset/cancel key (e.g. "P", "K", "F9", or set nil to disable)

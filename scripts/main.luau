@@ -60,10 +60,42 @@ local state = {
 	alarm_pending = false,
 	alarm_fire_at = 0.0,
 	alarm_site = nil :: any,
+	resolved_lang = "en",
 }
 
 local function log_msg(msg: string)
 	vise.log("[open_all_vaults] " .. msg)
+end
+
+local function resolve_prompt_language(): string
+	local cfg_lang = CONFIG.prompt_language
+	if cfg_lang == "zh" or cfg_lang == "en" then
+		return cfg_lang
+	end
+	local ok_l, lang_id = pcall(vise.native.call, "LOCALIZATION::GET_CURRENT_LANGUAGE", "->i32")
+	if ok_l and type(lang_id) == "number" then
+		-- RAGE standard language IDs: 9 = Chinese Traditional, 12 = Chinese Simplified
+		local chosen = (lang_id == 9 or lang_id == 12) and "zh" or "en"
+		log_msg(string.format("Detected game language id=%d -> prompt_lang=%s", lang_id, chosen))
+		return chosen
+	end
+	return "en"
+end
+
+local function get_prompt_text(key: string): string
+	local prompts = CONFIG.prompts
+	if type(prompts) == "table" then
+		local tbl = prompts[state.resolved_lang] or prompts.en
+		if type(tbl) == "table" and type(tbl[key]) == "string" then
+			return tbl[key]
+		end
+	end
+	if key == "drill_vault" then
+		return "CUT VAULT"
+	elseif key == "grab_jewelry" then
+		return "GRAB JEWELRY"
+	end
+	return "GRAB MARKED CASH"
 end
 
 local function dist3(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number
@@ -278,7 +310,8 @@ local function poll_pending_spawns(dt: number, ped: any)
 						Prompt.remove(item.prompt)
 						item.prompt = nil
 					end
-					local ptext = (state.active_site and state.active_site.kind == "jewelry") and "GRAB JEWELRY" or "GRAB MARKED CASH"
+					local pkey = (state.active_site and state.active_site.kind == "jewelry") and "grab_jewelry" or "grab_cash"
+					local ptext = get_prompt_text(pkey)
 					local pz_off = item.on_trolley and 0.15 or 0.85
 					local lpid = Prompt.on(handle, ptext, 0.0, 0.0, pz_off)
 					if lpid then
@@ -522,7 +555,7 @@ local function update_vault_prompt(site, dist: number, px: number, py: number, p
 		return
 	end
 	clear_vault_prompt()
-	local pid, perr = Prompt.at(tx, ty, tz, "DRILL VAULT")
+	local pid, perr = Prompt.at(tx, ty, tz, get_prompt_text("drill_vault"))
 	if pid then
 		state.vault_prompt = pid
 		state.vault_prompt_site_id = key
@@ -1389,6 +1422,7 @@ local function init()
 		return
 	end
 	state.ready = true
+	state.resolved_lang = resolve_prompt_language()
 	state.phase = STATE_HAS_DRILL
 	state.status = string.format("Ready (%d vault sites) | Go to any vault door", #VAULT_SITES)
 	log_msg(state.status)
