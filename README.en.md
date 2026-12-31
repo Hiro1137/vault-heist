@@ -10,9 +10,9 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
 - **Native blowtorch cutting minigame**: starting a vault drill spawns an invisible, scaled container (`0.40x` scale + MLO room binding) strictly aligned to the doorway's portal normal, triggering the vanilla blowtorch cutting animation, sparks and audio; upon completion it clears automatically and opens the vault door (can also switch back to `native_tug` in `config.luau`).
 - **Vault doors locked open**: once drilled, the door swings open and is locked in the fully open state, so it will not close during escape or when pushed.
 - **Native alarm with a random 10–30 second delay**: every non-native bank triggers a real native robbery-site alarm and wanted level through the original robbery-site interface.
-- **100% native `[F]` marked cash**:
+- **100% native `[F]` marked cash (random / time-based quantity variation)**:
   - Native banks (`sb31`, `ss29`, `sb47_2`) keep their vanilla loot, only topped up when emptied.
-  - The other 14 banks use the engine's native Prop State system to spawn native `[F]` cash on the silver vault trolley with no clipping.
+  - The other 14 banks use the engine's native Prop State system to spawn native `[F]` cash on the silver vault trolley with no clipping, with weighted tiers across 4 in-game business hour bands (`sparse` native ultra-low / `low` 43–46 / `medium` 49–57 / `high` 64–67 stacks, anti-repeat per site) plus **1-in-game-day gradual post-robbery recovery** (empty → native sparse → low → medium → full).
   - `Jewelry Store (nm01b)` dynamically spawns a silver trolley in the southwest corner of the vault and fills it with native `[F]` cash.
 - **Clean native visuals**: debug UI and extra hotkeys have been completely removed; all pinned map entities and temporary entities are cleaned up automatically to prevent crashes.
 
@@ -39,7 +39,7 @@ Common runner layouts (see the [official VISE install guide](https://github.com/
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE single-directory package manifest (v1.1.4)
+├── vise.mod.json                 # VISE single-directory package manifest (v1.2.0)
 ├── LICENSE                       # MIT License
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation
@@ -64,6 +64,9 @@ open_all_vaults/
 | **`key_abort` (customizable reset key)** | `"P"` | Cancel the current drill, or reset state and close nearby vault doors (change to any key such as `"K"` / `"F9"`; set to `nil` to disable) |
 | `cooldown_seconds` | `5` | Cooldown per vault, in seconds |
 | `hooks.alarm_delay_min_sec` / `max_sec` | `10.0` / `30.0` | Random alarm delay range after drilling, in seconds |
+| `models.loot_variation.mode` | `"time_based"` | Cash quantity variation mode: `"time_based"` (weighted by in-game clock hour, falls back to random if unavailable) / `"random"` / `"fixed"` (`fixed_tier`) |
+| `models.loot_variation.allow_empty` / `allow_double_trolley` | `false` / `false` | Allow 0-stack empty rolls and experimental 2nd trolley (both disabled by default); 4 hourly bands are customizable in `time_schedule` |
+| `models.loot_variation.recovery` | `enabled = true` (`2880s`) | Per-vault post-robbery recovery: gradually replenishes from `0%` to `100%` over 1 full in-game day (48 real minutes; sleeping forward advances `+120s` per jumped game hour; persisted across reloads) |
 
 ## License & Open-Source Credits
 

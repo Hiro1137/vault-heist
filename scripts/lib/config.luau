@@ -29,6 +29,56 @@ local CONFIG = {
 			0x0FDFD840, -- 64 slots
 			0xEF965018, -- 51 slots
 		},
+		-- Dynamic cash quantity variation (random or by in-game clock hour)
+		-- Uses 100% native [F] marked cash Prop States (43..67 stacks per trolley)
+		loot_variation = {
+			-- "time_based": weights shift by in-game hour (falls back to "random" if clock native is unavailable)
+			-- "random":     pure weighted random every heist
+			-- "fixed":      always use fixed_tier below
+			mode = "time_based",
+			fixed_tier = "medium", -- "empty" | "low" | "medium" | "high"
+			allow_empty = false, -- set true to allow 0-stack empty vault rolls
+			allow_double_trolley = false, -- experimental/future: disabled by default; set true to allow "jackpot" 2nd trolley
+			double_trolley_offset = 1.05, -- meters shifted toward vault center when double trolley is enabled
+			empty_state = 0xBBD57BED, -- verified 0-slot empty Prop State
+			tiers = {
+				sparse = { 0x032FAAA9 }, -- verified zero-clipping ultra-low native bank trolley (3 small top stacks)
+				low = { 0x4A035959, 0xED396306, 0x79A2B897 }, -- 43..46 stacks
+				medium = { 0x6C541DFA, 0xEF965018, 0xF622A4C6 }, -- 49..57 stacks
+				high = { 0xF0583BDB, 0x0FDFD840, 0x8687E838 }, -- 64..67 stacks
+			},
+			-- Fallback / "random" mode weights (relative integers)
+			random_weights = {
+				empty = 5,
+				sparse = 15,
+				low = 30,
+				medium = 35,
+				high = 20,
+				jackpot = 0,
+			},
+			-- In-game hour schedule (0..23) for "time_based" mode
+			time_schedule = {
+				-- Late night / early morning (22:00 - 06:59): vaults mostly cleared after closing
+				{ start_hour = 22, end_hour = 6, weights = { empty = 10, sparse = 35, low = 45, medium = 15, high = 5, jackpot = 0 } },
+				-- Morning opening hours (07:00 - 11:59): cash gradually building up
+				{ start_hour = 7, end_hour = 11, weights = { empty = 0, sparse = 10, low = 30, medium = 45, high = 15, jackpot = 0 } },
+				-- Afternoon business rush (12:00 - 17:59): heavy deposits, well-stocked vaults
+				{ start_hour = 12, end_hour = 17, weights = { empty = 0, sparse = 0, low = 10, medium = 35, high = 55, jackpot = 0 } },
+				-- Evening pre-pickup peak (18:00 - 21:59): highest cash reserves of the day
+				{ start_hour = 18, end_hour = 21, weights = { empty = 0, sparse = 0, low = 5, medium = 20, high = 75, jackpot = 0 } },
+			},
+			-- Gradual post-robbery recovery per vault (persisted in vise.storage across reloads/restarts)
+			recovery = {
+				enabled = true,
+				full_recovery_seconds = 2880, -- 1 full in-game day (24 in-game hours = 48 real minutes)
+				sleep_bonus_per_game_hour = 120, -- 1 in-game hour = 120s (24h jumped = 100% recovery)
+				allow_empty_when_fresh = true, -- 0%..15% recovery rolls empty (0 stacks); set false to floor at "sparse"
+				sparse_threshold = 0.15, -- 15%..45%: native ultra-low "sparse" (0x032FAAA9)
+				low_threshold = 0.45, -- 45%..70%: native "low" (43..46 stacks)
+				medium_threshold = 0.70, -- 70%..90%: capped at native "medium" (49..57 stacks)
+				high_threshold = 0.90, -- >=90%: fully recovered, normal time_schedule applies
+			},
+		},
 		known_trolley_pos = {
 			["1389c9010_1"] = { x = -729.31, y = -155.99, z = 2.00 }, -- Fleeca Bank (dn20)
 			["138b7b010_1"] = { x = -605.97, y = -296.15, z = 2.45 }, -- Lombank (dn27)

@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v1.2.0 (2027-01-01)
+
+- Added **dynamic time-based vault cash variation** (`models.loot_variation`): reads in-game hour via `CLOCK::GET_CLOCK_HOURS` to shift tier weights across 4 business hour bands (late night / morning / afternoon / evening peak) over 10 zero-clipping native trolley Prop States (`sparse` `0x032FAAA9` / `low` 43–46 / `medium` 49–57 / `high` 64–67 stacks), supporting `time_based`, `random`, and `fixed` modes with per-vault anti-repeat stack selection.
+- Added **1-in-game-day gradual post-robbery recovery** (`models.loot_variation.recovery`): persists per-vault recovery timers in `vise.storage` over 24 in-game hours (`2880s` / 48 real min) across 5 stages (`0–15%` empty → `15–45%` native sparse → `45–70%` native low → `70–90%` native medium → `>=90%` full normal schedule), automatically advancing `+120s` per jumped in-game hour when sleeping forward.
+- Reserved `allow_empty` and experimental `allow_double_trolley` options (both disabled by default) for future expansion.
+- Performance: flush recovery storage only on state transitions / unload & shutdown (plus 5-min fallback instead of every `15s`), add `5s` negative-cache backoff for `VISE::_DOOR_FIND_NEAREST` misses with `3.5m` initial radius, and skip the fallback full-pool door scan when cached unlock already succeeded.
+
 ## v1.1.4 (2026-12-31)
 
 - Cached each vault's `door_id` (calling `VISE::_DOOR_FIND_NEAREST` only once per vault/stream-in and reusing `O(1)` `VISE::_DOOR_GET_INFO` thereafter) and throttled in-bank door-open checks from `0.35s` to `1.0s`, eliminating recurring `~21ms` `vise-luau` perf hitches inside banks.

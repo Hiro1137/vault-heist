@@ -40,6 +40,7 @@ local state = {
 	held_open_locked = {}, -- { [door_id_str] = true } once locked wide open
 	held_open_origin = nil :: any,
 	cached_door_ids = {}, -- { [site_id] = door_id_u64_str } avoids repeated full-pool _DOOR_FIND_NEAREST scans
+	door_find_retry_at = {}, -- { [site_id] = elapsed_sec } negative-cache backoff when door not yet streamed
 	last_door_hold_poll = 0.0,
 	drill_entity = nil,
 	cut_ptfx_handle = nil,
@@ -54,9 +55,16 @@ local state = {
 	pending_spawns = {}, -- { { req_id, kind ("drill" | "loot" | "loot_deco"), model, loot_index, elapsed } }
 	loot_items = {}, -- { { x, y, z, entity, prompt, collected, value, label } }
 	spawned_trolleys = {}, -- { [site_id] = entity_handle }
+	spawned_extra_trolleys = {}, -- { [site_id] = entity_handle } (2nd trolley for jackpot tier)
+	last_trolley_state_by_site = {}, -- { [site_id] = last_prop_state_hash } avoids repeating identical stack layout back-to-back
 	total_collected = 0,
 	lifetime_earnings = 0,
 	cooldowns = {}, -- site_id -> remaining seconds
+	vault_recovery = {}, -- site_id -> remaining seconds until 100% cash recovery
+	recovery_dirty = false,
+	last_recovery_save = 0.0,
+	last_clock_poll = 0.0,
+	last_clock_hour = nil :: number?,
 
 	elapsed_sec = 0.0,
 	last_wanted_poll = 0.0,
@@ -136,10 +144,89 @@ local function load_persisted()
 	if type(saved_cd) == "table" then
 		state.cooldowns = saved_cd
 	end
+	local saved_rec = vise.storage.get("vault_recovery")
+	if type(saved_rec) == "table" then
+		state.vault_recovery = saved_rec
+	end
 end
 
 local function save_cooldowns()
 	vise.storage.set("cooldowns", state.cooldowns)
+end
+
+local function save_vault_recovery()
+	vise.storage.set("vault_recovery", state.vault_recovery)
+	state.recovery_dirty = false
+	state.last_recovery_save = state.elapsed_sec
+end
+
+local function get_recovery_cfg()
+	local lv = CONFIG.models and CONFIG.models.loot_variation
+	return (type(lv) == "table" and type(lv.recovery) == "table") and lv.recovery or nil
+end
+
+local function mark_vault_robbed(site_id: string)
+	local rec = get_recovery_cfg()
+	if not rec or rec.enabled ~= true then
+		return
+	end
+	local full_sec = tonumber(rec.full_recovery_seconds) or 1800
+	if full_sec <= 0 then
+		return
+	end
+	state.vault_recovery[site_id] = full_sec
+	save_vault_recovery()
+	log_msg(string.format("Vault %s marked robbed -> recovery timer set to %.0fs", site_id, full_sec))
+end
+
+local function get_vault_recovery_pct(site_id: string?): number
+	if not site_id then
+		return 1.0
+	end
+	local rec = get_recovery_cfg()
+	if not rec or rec.enabled ~= true then
+		return 1.0
+	end
+	local full_sec = tonumber(rec.full_recovery_seconds) or 1800
+	if full_sec <= 0 then
+		return 1.0
+	end
+	local rem = state.vault_recovery[site_id]
+	if type(rem) ~= "number" or rem <= 0 then
+		state.vault_recovery[site_id] = nil
+		return 1.0
+	end
+	return math.clamp(1.0 - (rem / full_sec), 0.0, 1.0)
+end
+
+local function advance_all_vault_recovery(delta_sec: number)
+	if delta_sec <= 0 then
+		return
+	end
+	local any_finished = false
+	local any_active = false
+	for id, rem in pairs(state.vault_recovery) do
+		if type(rem) == "number" then
+			local next_rem = rem - delta_sec
+			if next_rem <= 0 then
+				state.vault_recovery[id] = nil
+				any_finished = true
+				log_msg("Vault " .. id .. " fully recovered (100%)")
+			else
+				state.vault_recovery[id] = next_rem
+				any_active = true
+			end
+		end
+	end
+	if any_finished then
+		save_vault_recovery()
+	elseif any_active then
+		state.recovery_dirty = true
+		-- Avoid frequent main-thread disk I/O hitches; flush on state transitions, unload/shutdown, or every 5 min
+		if (state.elapsed_sec - state.last_recovery_save) >= 300.0 then
+			save_vault_recovery()
+		end
+	end
 end
 
 local function save_earnings()
@@ -171,6 +258,7 @@ local function tick_cooldowns(dt: number)
 	if changed then
 		save_cooldowns()
 	end
+	advance_all_vault_recovery(dt)
 end
 
 local function get_player()
@@ -530,12 +618,22 @@ local function get_cached_door_info(site_id: string?, x: number, y: number, z: n
 			state.cached_door_ids[site_id] = nil
 		end
 	end
+	if site_id then
+		local retry_at = state.door_find_retry_at[site_id]
+		if type(retry_at) == "number" and state.elapsed_sec < retry_at then
+			return nil, false, 0.0, 0.0
+		end
+	end
 	local ok, id = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", x, y, z, radius)
 	if not ok or not is_nonzero_id(id) then
+		if site_id then
+			state.door_find_retry_at[site_id] = state.elapsed_sec + 5.0
+		end
 		return nil, false, 0.0, 0.0
 	end
 	if site_id then
 		state.cached_door_ids[site_id] = id
+		state.door_find_retry_at[site_id] = nil
 	end
 	local ok_i, found_i, _flags, open_ratio, target_ratio =
 		pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", id)
@@ -571,10 +669,25 @@ local function update_vault_prompt(site, dist: number, px: number, py: number, p
 		return
 	end
 	local now = state.elapsed_sec
-	if state.vault_prompt_door_open_site_id ~= site.id or (now - state.vault_prompt_door_open_poll) >= 1.0 then
+	local held_this_site = false
+	if #state.held_open_doors > 0 then
+		local cid = state.cached_door_ids[site.id]
+		if cid then
+			for _, hid in ipairs(state.held_open_doors) do
+				if hid == cid then
+					held_this_site = true
+					break
+				end
+			end
+		end
+	end
+	if held_this_site then
+		state.vault_prompt_door_open_site_id = site.id
+		state.vault_prompt_door_open = true
+	elseif state.vault_prompt_door_open_site_id ~= site.id or (now - state.vault_prompt_door_open_poll) >= 2.5 then
 		state.vault_prompt_door_open_site_id = site.id
 		state.vault_prompt_door_open_poll = now
-		state.vault_prompt_door_open = is_any_door_open_near(site.x, site.y, site.z, 2.5, site.id)
+		state.vault_prompt_door_open = is_any_door_open_near(site.x, site.y, site.z, 3.5, site.id)
 	end
 	if state.vault_prompt_door_open then
 		clear_vault_prompt()
@@ -696,7 +809,16 @@ local function maintain_held_open_doors(now: number, has_pos: boolean, px: numbe
 	if #state.held_open_doors == 0 then
 		return
 	end
-	if now - state.last_door_hold_poll < 0.35 then
+	local all_locked = true
+	for _, id in ipairs(state.held_open_doors) do
+		if not state.held_open_locked[id] then
+			all_locked = false
+			break
+		end
+	end
+	-- Poll every 0.5s while swinging open, then back off to 3.0s once locked wide open to avoid _DOOR_GET_INFO hitches
+	local poll_interval = all_locked and 3.0 or 0.5
+	if now - state.last_door_hold_poll < poll_interval then
 		return
 	end
 	state.last_door_hold_poll = now
@@ -1329,8 +1451,8 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 			log_msg("Skipped " .. site.name .. ": door already opened by vanilla flow")
 			return
 		end
-		unlock_and_open_doors_near(site.x, site.y, site.z, CONFIG.door_unlock_radius, site.id)
-		if dist3(px, py, pz, site.x, site.y, site.z) > 3.0 then
+		local opened_cnt = unlock_and_open_doors_near(site.x, site.y, site.z, CONFIG.door_unlock_radius, site.id)
+		if opened_cnt == 0 and dist3(px, py, pz, site.x, site.y, site.z) > 3.0 then
 			unlock_and_open_doors_near(px, py, pz, 4.0)
 		end
 		local min_d = (CONFIG.hooks and CONFIG.hooks.alarm_delay_min_sec) or 10.0
@@ -1495,28 +1617,302 @@ local native_trolley_job = {
 	site = nil :: any,
 	heading_rad = 0.0,
 	only_if_looted = false,
+	tier = "medium",
 	timer = 0.0,
 }
 
-local function pick_native_trolley_state(): number
-	local pool = CONFIG.models.native_bank_trolley_states
-	local idx = (math.floor(state.elapsed_sec * 1000) % #pool) + 1
-	return pool[idx]
+local extra_trolley_job = {
+	active = false,
+	req_id = 0,
+	spawn_pos = nil :: any,
+	site = nil :: any,
+	tier = "high",
+	timer = 0.0,
+}
+
+local function get_game_clock_hour(): number?
+	local ok, h = pcall(vise.native.call, "CLOCK::GET_CLOCK_HOURS", "->i32")
+	if ok and type(h) == "number" and h >= 0 and h <= 23 then
+		return math.floor(h)
+	end
+	return nil
 end
 
-local function apply_native_trolley_prop_state(cart_h: any, site_name: string)
-	local sh = pick_native_trolley_state()
+local function hour_in_range(hour: number, start_h: number, end_h: number): boolean
+	if start_h <= end_h then
+		return hour >= start_h and hour <= end_h
+	end
+	return hour >= start_h or hour <= end_h
+end
+
+local function pick_weighted_tier(weights: any, allow_empty: boolean, allow_double: boolean): string
+	local candidates = {
+		{ name = "empty", w = allow_empty and (tonumber(weights.empty) or 0) or 0 },
+		{ name = "sparse", w = tonumber(weights.sparse) or 0 },
+		{ name = "low", w = tonumber(weights.low) or 0 },
+		{ name = "medium", w = tonumber(weights.medium) or 0 },
+		{ name = "high", w = tonumber(weights.high) or 0 },
+		{ name = "jackpot", w = allow_double and (tonumber(weights.jackpot) or 0) or 0 },
+	}
+	local total = 0
+	for _, c in ipairs(candidates) do
+		if c.w > 0 then
+			total += c.w
+		end
+	end
+	if total <= 0 then
+		return "medium"
+	end
+	local roll = math.random() * total
+	local acc = 0
+	for _, c in ipairs(candidates) do
+		if c.w > 0 then
+			acc += c.w
+			if roll <= acc then
+				return c.name
+			end
+		end
+	end
+	return "medium"
+end
+
+local function pick_loot_tier(site: any): (string, number?, number)
+	local lv = CONFIG.models and CONFIG.models.loot_variation
+	local rec_pct = get_vault_recovery_pct(site and site.id or nil)
+	if type(lv) ~= "table" then
+		return "medium", nil, rec_pct
+	end
+	local allow_empty = (lv.allow_empty == true)
+	local can_double = (lv.allow_double_trolley == true) and site ~= nil and site.kind == "bank"
+	local mode = lv.mode or "time_based"
+	if mode == "fixed" then
+		local t = lv.fixed_tier or "medium"
+		if t == "empty" and not allow_empty then
+			t = "low"
+		elseif t == "jackpot" and not can_double then
+			t = "high"
+		end
+		return t, nil, rec_pct
+	end
+	local weights = lv.random_weights or { low = 30, medium = 40, high = 30 }
+	local hour = nil
+	if mode == "time_based" and type(lv.time_schedule) == "table" then
+		hour = get_game_clock_hour()
+		if hour ~= nil then
+			for _, band in ipairs(lv.time_schedule) do
+				if type(band) == "table"
+					and type(band.start_hour) == "number"
+					and type(band.end_hour) == "number"
+					and type(band.weights) == "table"
+					and hour_in_range(hour, band.start_hour, band.end_hour)
+				then
+					weights = band.weights
+					break
+				end
+			end
+		end
+	end
+	-- Apply gradual post-robbery recovery cap when vault has not yet recovered to high_threshold
+	local rec = get_recovery_cfg()
+	if rec and rec.enabled == true and rec_pct < 1.0 then
+		local sparse_thr = tonumber(rec.sparse_threshold) or 0.15
+		local low_thr = tonumber(rec.low_threshold) or 0.45
+		local med_thr = tonumber(rec.medium_threshold) or 0.70
+		local high_thr = tonumber(rec.high_threshold) or 0.90
+		if rec_pct < sparse_thr then
+			if rec.allow_empty_when_fresh == true then
+				return "empty", hour, rec_pct
+			end
+			return "sparse", hour, rec_pct
+		elseif rec_pct < low_thr then
+			return "sparse", hour, rec_pct
+		elseif rec_pct < med_thr then
+			return "low", hour, rec_pct
+		elseif rec_pct < high_thr then
+			local capped = {
+				empty = weights.empty,
+				sparse = weights.sparse,
+				low = weights.low,
+				medium = weights.medium,
+				high = 0,
+				jackpot = 0,
+			}
+			return pick_weighted_tier(capped, allow_empty, false), hour, rec_pct
+		end
+	end
+	return pick_weighted_tier(weights, allow_empty, can_double), hour, rec_pct
+end
+
+local function pick_native_trolley_state(tier: string?, site_id: string?): number
+	local lv = CONFIG.models and CONFIG.models.loot_variation
+	local pool = CONFIG.models.native_bank_trolley_states
+	if type(lv) == "table" then
+		if tier == "empty" then
+			return lv.empty_state or 0xBBD57BED
+		end
+		local lookup = (tier == "jackpot") and "high" or (tier or "medium")
+		local tpool = lv.tiers and lv.tiers[lookup]
+		if type(tpool) == "table" and #tpool > 0 then
+			pool = tpool
+		end
+	end
+	local last_sh = site_id and state.last_trolley_state_by_site[site_id] or nil
+	if #pool > 1 and last_sh ~= nil then
+		local filtered = {}
+		for _, h in ipairs(pool) do
+			if h ~= last_sh then
+				table.insert(filtered, h)
+			end
+		end
+		if #filtered > 0 then
+			pool = filtered
+		end
+	end
+	local chosen = pool[math.random(1, #pool)]
+	if site_id then
+		state.last_trolley_state_by_site[site_id] = chosen
+	end
+	return chosen
+end
+
+local function apply_native_trolley_prop_state(cart_h: any, site_name: string, tier: string?, site_id: string?)
+	local sh = pick_native_trolley_state(tier, site_id)
 	local ok_cl = pcall(vise.native.call, "OBJECT::_CLEAR_PROP_STATE", "h->", cart_h)
 	local ok_fs = pcall(vise.native.call, "OBJECT::_FORCE_PROP_STATE", "h,u32->", cart_h, sh)
 	local ok_up = pcall(vise.native.call, "ENTITY::_REQUEST_ENTITY_PROP_STATE_UPDATE", "h,i32,i32,i32->", cart_h, 0, 0, 0)
-	log_msg(string.format("Refilled native trolley at %s with PropState 0x%08X (cl=%s fs=%s up=%s)",
-		site_name, sh, tostring(ok_cl), tostring(ok_fs), tostring(ok_up)))
+	log_msg(string.format("Refilled native trolley at %s (tier=%s PropState=0x%08X cl=%s fs=%s up=%s)",
+		site_name, tostring(tier or "default"), sh, tostring(ok_cl), tostring(ok_fs), tostring(ok_up)))
+end
+
+local function hide_extra_trolley_for_site(site_id: string)
+	local existing = state.spawned_extra_trolleys[site_id]
+	if existing and vise.native.handle_valid(existing) then
+		local lv = CONFIG.models and CONFIG.models.loot_variation
+		local empty_sh = (type(lv) == "table" and lv.empty_state) or 0xBBD57BED
+		pcall(vise.native.call, "OBJECT::_FORCE_PROP_STATE", "h,u32->", existing, empty_sh)
+		pcall(vise.native.call, "ENTITY::_REQUEST_ENTITY_PROP_STATE_UPDATE", "h,i32,i32,i32->", existing, 0, 0, 0)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", existing, false, false)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_COLLISION", "h,b,b->", existing, false, false)
+		local ok_c, ex, ey, ez = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", existing, true)
+		if ok_c and type(ex) == "number" and ez > -30.0 then
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", existing, ex, ey, ez - 50.0, false, false, false, 0.0)
+		end
+	end
+end
+
+local function compute_extra_trolley_pos(site: any, kt: any)
+	local custom = CONFIG.models.extra_trolley_pos and CONFIG.models.extra_trolley_pos[site.id]
+	if custom then
+		return {
+			x = custom.x,
+			y = custom.y,
+			z = custom.z or kt.z,
+			hdg = custom.hdg or 0.0,
+		}
+	end
+	local lv = CONFIG.models and CONFIG.models.loot_variation
+	local offset = (type(lv) == "table" and tonumber(lv.double_trolley_offset)) or 1.05
+	local kdp = CONFIG.models.known_door_prompt_pos and CONFIG.models.known_door_prompt_pos[site.id]
+	if kdp and type(kdp.in_x) == "number" and type(kdp.in_y) == "number" then
+		local vx, vy = kt.x - kdp.x, kt.y - kdp.y
+		local inward = vx * kdp.in_x + vy * kdp.in_y
+		local hdg = math.atan2(-kdp.in_x, kdp.in_y)
+		if inward < 2.0 then
+			-- Shallow-entry vaults (e.g. tw5_07, tw7_12): place 2nd trolley flush against the far back wall so the entrance stays wide open
+			return {
+				x = kdp.x + kdp.in_x * 3.40,
+				y = kdp.y + kdp.in_y * 3.40,
+				z = kt.z,
+				hdg = hdg,
+			}
+		end
+		-- Standard deep-corner vaults: shift toward the vault centerline (opposite the main trolley's side wall)
+		local rx, ry = kdp.in_y, -kdp.in_x
+		local lat = vx * rx + vy * ry
+		local dir = (lat >= 0) and -1.0 or 1.0
+		return {
+			x = kt.x + rx * dir * offset,
+			y = kt.y + ry * dir * offset,
+			z = kt.z,
+			hdg = hdg,
+		}
+	end
+	return { x = kt.x + offset, y = kt.y, z = kt.z, hdg = 0.0 }
+end
+
+local function queue_extra_native_trolley(site: any, kt: any)
+	local pos = compute_extra_trolley_pos(site, kt)
+	local existing = state.spawned_extra_trolleys[site.id]
+	if existing and vise.native.handle_valid(existing) then
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", existing, pos.x, pos.y, pos.z, false, false, false, 0.0)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", existing, pos.hdg or 0.0)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", existing, true, false)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_COLLISION", "h,b,b->", existing, true, false)
+		apply_native_trolley_prop_state(existing, site.name .. " [2nd]", "high")
+		return
+	end
+	if extra_trolley_job.req_id ~= 0 then
+		pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", extra_trolley_job.req_id)
+		extra_trolley_job.req_id = 0
+	end
+	local guid = CONFIG.models.trolley_map_guid or "0x084638FBEBC5B0B0"
+	local ok_c, req = pcall(vise.native.call, "VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", guid, pos.x, pos.y, pos.z, true)
+	if ok_c and type(req) == "number" and req ~= 0 then
+		extra_trolley_job.active = true
+		extra_trolley_job.req_id = req
+		extra_trolley_job.spawn_pos = pos
+		extra_trolley_job.site = site
+		extra_trolley_job.tier = "high"
+		extra_trolley_job.timer = 0.0
+		log_msg(string.format("Queued jackpot 2nd trolley at %s (%.2f, %.2f, %.2f) req=%d", site.name, pos.x, pos.y, pos.z, req))
+	end
+end
+
+local function tick_extra_trolley_job(dt: number)
+	if not extra_trolley_job.active then
+		return
+	end
+	extra_trolley_job.timer += dt
+	if extra_trolley_job.req_id == 0 then
+		extra_trolley_job.active = false
+		return
+	end
+	local ok_r, st, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", extra_trolley_job.req_id)
+	if ok_r and st == 2 and ent and vise.native.handle_valid(ent) then
+		pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", extra_trolley_job.req_id)
+		local s = extra_trolley_job.site
+		local sp = extra_trolley_job.spawn_pos
+		local tier = extra_trolley_job.tier
+		extra_trolley_job.active = false
+		extra_trolley_job.req_id = 0
+		extra_trolley_job.spawn_pos = nil
+		extra_trolley_job.site = nil
+		if sp then
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ent, sp.x, sp.y, sp.z, false, false, false, 0.0)
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", ent, sp.hdg or 0.0)
+		end
+		pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ent, true)
+		if s then
+			state.spawned_extra_trolleys[s.id] = ent
+		end
+		apply_native_trolley_prop_state(ent, (s and s.name or "?") .. " [2nd]", tier)
+	elseif (ok_r and st ~= 0 and st ~= 1) or extra_trolley_job.timer > 5.0 then
+		pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", extra_trolley_job.req_id)
+		extra_trolley_job.active = false
+		extra_trolley_job.req_id = 0
+		extra_trolley_job.spawn_pos = nil
+		extra_trolley_job.site = nil
+		log_msg("Jackpot 2nd trolley spawn failed/timeout")
+	end
 end
 
 queue_spawned_native_trolley = function(site: any, stp: any, heading_rad: number)
+	local tier, hour, rec_pct = pick_loot_tier(site)
+	log_msg(string.format("Vault loot roll at %s -> tier=%s (clock_hour=%s recovery=%.0f%%)", site.name, tier, tostring(hour), rec_pct * 100.0))
+	mark_vault_robbed(site.id)
 	local existing = state.spawned_trolleys[site.id]
 	if existing and vise.native.handle_valid(existing) then
-		apply_native_trolley_prop_state(existing, site.name)
+		apply_native_trolley_prop_state(existing, site.name, tier, site.id)
 		return
 	end
 	local guid = CONFIG.models.trolley_map_guid or "0x084638FBEBC5B0B0"
@@ -1530,6 +1926,7 @@ queue_spawned_native_trolley = function(site: any, stp: any, heading_rad: number
 		native_trolley_job.site = site
 		native_trolley_job.heading_rad = heading_rad
 		native_trolley_job.only_if_looted = false
+		native_trolley_job.tier = tier
 		native_trolley_job.timer = 0.0
 		log_msg(string.format("Queued spawned native trolley at %s (%.2f, %.2f, %.2f) req=%d", site.name, stp.x, stp.y, stp.z, req))
 	else
@@ -1540,6 +1937,14 @@ queue_spawned_native_trolley = function(site: any, stp: any, heading_rad: number
 end
 
 queue_native_trolley_fill = function(site: any, kt: any, heading_rad: number, only_if_looted: boolean)
+	local tier, hour, rec_pct = pick_loot_tier(site)
+	log_msg(string.format("Vault loot roll at %s -> tier=%s (clock_hour=%s recovery=%.0f%%)", site.name, tier, tostring(hour), rec_pct * 100.0))
+	mark_vault_robbed(site.id)
+	if tier == "jackpot" then
+		queue_extra_native_trolley(site, kt)
+	else
+		hide_extra_trolley_for_site(site.id)
+	end
 	if native_trolley_job.pin_id ~= 0 then
 		pcall(vise.native.call, "ENTITY::_UNPIN_MAP_ENTITY", "i32->", native_trolley_job.pin_id)
 		native_trolley_job.pin_id = 0
@@ -1564,8 +1969,9 @@ queue_native_trolley_fill = function(site: any, kt: any, heading_rad: number, on
 		native_trolley_job.site = site
 		native_trolley_job.heading_rad = heading_rad
 		native_trolley_job.only_if_looted = only_if_looted
+		native_trolley_job.tier = tier
 		native_trolley_job.timer = 0.0
-		log_msg(string.format("Queued native trolley fill at %s (pin_id=%d only_if_looted=%s)", site.name, pin_id, tostring(only_if_looted)))
+		log_msg(string.format("Queued native trolley fill at %s (pin_id=%d only_if_looted=%s tier=%s)", site.name, pin_id, tostring(only_if_looted), tier))
 	else
 		log_msg(string.format("Native trolley pin failed at %s -> fallback loot", site.name))
 		if not only_if_looted then
@@ -1603,7 +2009,7 @@ local function tick_native_trolley_job(dt: number)
 			if s then
 				state.spawned_trolleys[s.id] = ent
 			end
-			apply_native_trolley_prop_state(ent, s and s.name or "?")
+			apply_native_trolley_prop_state(ent, s and s.name or "?", native_trolley_job.tier, s and s.id or nil)
 		elseif (ok_r and st ~= 0 and st ~= 1) or native_trolley_job.timer > 5.0 then
 			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", native_trolley_job.req_id)
 			local s = native_trolley_job.site
@@ -1672,7 +2078,7 @@ local function tick_native_trolley_job(dt: number)
 		end
 	end
 
-	apply_native_trolley_prop_state(cart_h, s and s.name or "?")
+	apply_native_trolley_prop_state(cart_h, s and s.name or "?", native_trolley_job.tier, s and s.id or nil)
 	pcall(vise.native.call, "ENTITY::_UNPIN_MAP_ENTITY", "i32->", pid)
 end
 
@@ -1686,6 +2092,26 @@ vise.on_tick(function(dt_seconds: number)
 		return
 	end
 
+	-- Accelerate vault recovery when in-game clock jumps forward (e.g. sleeping at a safehouse)
+	if (now - state.last_clock_poll) >= 5.0 and next(state.vault_recovery) ~= nil then
+		state.last_clock_poll = now
+		local cur_h = get_game_clock_hour()
+		if cur_h ~= nil then
+			if state.last_clock_hour ~= nil and cur_h ~= state.last_clock_hour then
+				local delta_h = (cur_h - state.last_clock_hour) % 24
+				if delta_h >= 2 and delta_h <= 18 then
+					local rec = get_recovery_cfg()
+					local bonus = (rec and tonumber(rec.sleep_bonus_per_game_hour)) or 150
+					if bonus > 0 then
+						log_msg(string.format("In-game clock jumped +%dh -> accelerating vault recovery by %.0fs", delta_h, delta_h * bonus))
+						advance_all_vault_recovery(delta_h * bonus)
+					end
+				end
+			end
+			state.last_clock_hour = cur_h
+		end
+	end
+
 	local abort_pressed = CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort) and state.phase ~= STATE_DRILLING
 
 	-- Low-power idle sleep: when roaming >50m away from all vaults with no active jobs, poll player coords at 4 Hz
@@ -1696,6 +2122,7 @@ vise.on_tick(function(dt_seconds: number)
 		and state.nearest_site_dist > 50.0
 		and #state.pending_spawns == 0
 		and not native_trolley_job.active
+		and not extra_trolley_job.active
 		and #state.held_open_doors == 0
 		and not state.alarm_pending
 	if idle_can_sleep and (now - state.last_idle_pos_poll) < 0.25 then
@@ -1709,6 +2136,7 @@ vise.on_tick(function(dt_seconds: number)
 	if ped and vise.native.handle_valid(ped) and (ped ~= state.last_lang_ped or not state.lang_resolved) and now >= state.lang_retry_at then
 		if ped ~= state.last_lang_ped then
 			state.cached_door_ids = {}
+			state.door_find_retry_at = {}
 		end
 		local next_lang, ok_lang = resolve_prompt_language()
 		if ok_lang then
@@ -1728,6 +2156,7 @@ vise.on_tick(function(dt_seconds: number)
 
 	poll_pending_spawns(dt, ped)
 	tick_native_trolley_job(dt)
+	tick_extra_trolley_job(dt)
 	maintain_held_open_doors(now, has_pos, px, py, pz)
 	if state.alarm_pending and now >= state.alarm_fire_at then
 		local a_site = state.alarm_site
@@ -1814,12 +2243,24 @@ end)
 
 if type(vise.on_unload) == "function" then
 	pcall(vise.on_unload, function(reason: string)
+		if state.recovery_dirty then
+			save_vault_recovery()
+		end
 		if reason ~= "shutdown" then
 			clear_container_minigame()
 			clear_native_minigame()
 			clear_drill_prop()
 			clear_loot_props()
 			clear_vault_prompt()
+			if extra_trolley_job.req_id ~= 0 then
+				pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", extra_trolley_job.req_id)
+				extra_trolley_job.req_id = 0
+				extra_trolley_job.active = false
+			end
+			for site_id, _ in pairs(state.spawned_extra_trolleys) do
+				hide_extra_trolley_for_site(site_id)
+			end
+			state.spawned_extra_trolleys = {}
 		end
 	end)
 end
