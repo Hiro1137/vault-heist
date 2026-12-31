@@ -67,6 +67,7 @@ local state = {
 	lang_resolved = false,
 	last_lang_ped = nil :: any,
 	lang_retry_at = 0.0,
+	last_idle_pos_poll = -1.0,
 }
 
 local function log_msg(msg: string)
@@ -1179,12 +1180,14 @@ local function tick_container_minigame(now: number, ped: any): boolean
 			pcall(vise.native.call, "OBJECT::_FORCE_PROP_STATE", "h,u32->", ent, 0xBBD57BED)
 			pcall(vise.native.call, "ENTITY::_REQUEST_ENTITY_PROP_STATE_UPDATE", "h,i32,i32,i32->", ent, 0, 0, 0)
 			bind_container_to_ped_room(ent, ped)
-			local ok_ec, ex, ey, ez = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ent, true)
-			local ok_gh, actual_hdg = pcall(vise.native.call, "ENTITY::GET_ENTITY_HEADING", "h->f32", ent)
-			local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", ent, 0)
 			container_mg.ready = true
-			log_msg(string.format("Container cut minigame READY pos=(%.2f,%.2f,%.2f) scale=%.2f(ok=%s) want_hdg=%.3f actual_hdg=%.3f(ok=%s) en0=%s alpha=%d",
-				ex or 0, ey or 0, ez or 0, scale, tostring(ok_sc), container_mg.hdg_rad, actual_hdg or -999, tostring(ok_gh), tostring(ok_en and en0), alpha))
+			if CONFIG.debug_logging == true then
+				local ok_ec, ex, ey, ez = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ent, true)
+				local ok_gh, actual_hdg = pcall(vise.native.call, "ENTITY::GET_ENTITY_HEADING", "h->f32", ent)
+				local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", ent, 0)
+				log_msg(string.format("Container cut minigame READY pos=(%.2f,%.2f,%.2f) scale=%.2f(ok=%s) want_hdg=%.3f actual_hdg=%.3f(ok=%s) en0=%s alpha=%d",
+					ex or 0, ey or 0, ez or 0, scale, tostring(ok_sc), container_mg.hdg_rad, actual_hdg or -999, tostring(ok_gh), tostring(ok_en and en0), alpha))
+			end
 		elseif ok_r and st ~= 0 and st ~= 1 then
 			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", container_mg.req)
 			container_mg.req = 0
@@ -1203,17 +1206,19 @@ local function tick_container_minigame(now: number, ped: any): boolean
 	container_mg.last_poll = now
 
 	local ok_fl, fl = pcall(vise.native.call, "ENTITY::_IS_ENTITY_FULLY_LOOTED", "h->b", container_mg.ent)
-	local ok_cs, cs = pcall(vise.native.call, "ENTITY::_GET_IS_CARRYING_SOMETHING", "h->b", ped)
-	local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", container_mg.ent, 0)
-	local en0_val = (ok_en and en0) == true
-	if container_mg.last_en0 ~= en0_val then
-		container_mg.last_en0 = en0_val
-		log_msg(string.format("Container cut en0 changed -> %s (depth=%.2f hdg=%.3f)", tostring(en0_val), container_mg.depth, container_mg.hdg_rad))
-	end
-	if ok_cs and cs and not container_mg.started_cut then
-		container_mg.started_cut = true
-		state.drill_progress = 0.25
-		log_msg("Container cut minigame started (blowtorch active)")
+	if CONFIG.debug_logging == true then
+		local ok_cs, cs = pcall(vise.native.call, "ENTITY::_GET_IS_CARRYING_SOMETHING", "h->b", ped)
+		local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", container_mg.ent, 0)
+		local en0_val = (ok_en and en0) == true
+		if container_mg.last_en0 ~= en0_val then
+			container_mg.last_en0 = en0_val
+			log_msg(string.format("Container cut en0 changed -> %s (depth=%.2f hdg=%.3f)", tostring(en0_val), container_mg.depth, container_mg.hdg_rad))
+		end
+		if ok_cs and cs and not container_mg.started_cut then
+			container_mg.started_cut = true
+			state.drill_progress = 0.25
+			log_msg("Container cut minigame started (blowtorch active)")
+		end
 	end
 	if ok_fl and fl and not container_mg.cut_done then
 		container_mg.cut_done = true
@@ -1230,15 +1235,20 @@ local function tick_container_minigame(now: number, ped: any): boolean
 end
 
 local function update_drill_minigame(dt: number, ped: any, px: number, py: number, pz: number)
-	if CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort) then
+	local walked_away = state.active_site ~= nil and dist3(px, py, pz, state.active_site.x, state.active_site.y, state.active_site.z) > 18.0
+	if walked_away or (CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort)) then
 		clear_container_minigame()
 		clear_native_minigame()
 		stop_cut_scenario(ped)
 		clear_drill_prop()
 		state.phase = STATE_HAS_DRILL
+		state.active_site = nil
 		state.drill_progress = 0.0
 		state.drill_heat = 0.0
 		state.overheat_timer = 0.0
+		if walked_away then
+			log_msg("Auto-aborted drilling: player left vault area (>18m)")
+		end
 		return
 	end
 
@@ -1642,6 +1652,23 @@ vise.on_tick(function(dt_seconds: number)
 		return
 	end
 
+	local abort_pressed = CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort) and state.phase ~= STATE_DRILLING
+
+	-- Low-power idle sleep: when roaming >50m away from all vaults with no active jobs, poll player coords at 4 Hz
+	local idle_can_sleep = not abort_pressed
+		and state.phase == STATE_HAS_DRILL
+		and state.lang_resolved
+		and state.vault_prompt == nil
+		and state.nearest_site_dist > 50.0
+		and #state.pending_spawns == 0
+		and not native_trolley_job.active
+		and #state.held_open_doors == 0
+		and not state.alarm_pending
+	if idle_can_sleep and (now - state.last_idle_pos_poll) < 0.25 then
+		return
+	end
+	state.last_idle_pos_poll = now
+
 	local ped, has_pos, px, py, pz = get_player()
 
 	-- Detect UI language once per session / save reload (triggered when player ped handle changes)
@@ -1680,7 +1707,7 @@ vise.on_tick(function(dt_seconds: number)
 		return
 	end
 
-	if CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort) and state.phase ~= STATE_DRILLING then
+	if abort_pressed then
 		reset_robbery("Reset by user (P)")
 		state.cooldowns = {}
 		save_cooldowns()
