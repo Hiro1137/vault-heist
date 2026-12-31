@@ -1,6 +1,6 @@
 # Vault Heist (VISE Luau)
 
-[中文](README.md)
+[中文](README.md) | [Changelog](CHANGELOG.en.md)
 
 Removes the vanilla restriction that vaults can only be robbed after an armored truck arrives at certain banks, and opens **18 in-game verified, enterable and rob-able vaults** across the map (17 banks plus 1 `Jewelry Store (nm01b)`).
 
@@ -31,6 +31,8 @@ open_all_vaults/
 ├── vise.mod.json                 # VISE single-directory package manifest (v1.1.0)
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation
+├── CHANGELOG.md                  # Chinese changelog
+├── CHANGELOG.en.md               # English changelog
 └── scripts/
     ├── main.luau                 # Main state machine, native minigame, delayed alarm, native trolley cash
     └── lib/

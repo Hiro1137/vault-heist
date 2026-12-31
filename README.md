@@ -1,6 +1,6 @@
 # Vault Heist（VISE Luau）
 
-[English](README.en.md)
+[English](README.en.md) | [更新日志](CHANGELOG.md)
 
 解除原版“必须等运钞车到达特定银行才能抢金库”的限制，开放全图 **18 个实机验证可进可抢的真金库**（17 家银行 + 1 家 `Jewelry Store (nm01b)` 珠宝店）。
 
@@ -31,6 +31,8 @@ open_all_vaults/
 ├── vise.mod.json                 # VISE 单目录包清单 (v1.1.0)
 ├── README.md                     # 中文文档
 ├── README.en.md                  # English documentation
+├── CHANGELOG.md                  # 中文更新日志
+├── CHANGELOG.en.md               # English changelog
 └── scripts/
     ├── main.luau                 # 主状态机、原生小游戏、延时警报与原生推车刷钱
     └── lib/
