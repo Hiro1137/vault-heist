@@ -16,6 +16,11 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
   - `Jewelry Store (nm01b)` dynamically spawns a silver trolley in the southwest corner of the vault and fills it with native `[F]` cash.
 - **Clean native visuals**: debug UI and extra hotkeys have been completely removed; all pinned map entities and temporary entities are cleaned up automatically to prevent crashes.
 
+## Tested Environment
+
+- **Runner**: `Suspect-Native v3.2.2`
+- **VISE**: `v1.2.2` (Native Profile `1.0.2.1`)
+
 ## Installation
 
 Copy the entire `open_all_vaults` folder into the runner's `packages` directory (it loads automatically with hot reload enabled):
