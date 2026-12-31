@@ -1,16 +1,14 @@
--- Open All Vaults Heist (VISE Luau single-folder package)
+-- Vault Heist (VISE Luau single-folder package)
 -- Flow:
---   1. IDLE          -> Go to tool pickup point, press E to grab drill (duffel bag on back)
---   2. HAS_DRILL     -> Go to any of the 31 vault sites (bank / jewelry / special / warehouse)
---   3. DRILLING      -> Hold/release E in thermal drill mini-game to unlock & open vault door(s)
---   4. ALARM_LOOTING -> Alarm + wanted stars trigger; spawn marked cash or jewelry props inside
---   5. ESCAPE        -> Leave vault & lose wanted level to finish payout and start cooldown
+--   1. HAS_DRILL     -> Go to any of the 18 verified vault sites (17 banks + 1 jewelry store)
+--   2. DRILLING      -> Cut vault door via invisible scaled container blowtorch minigame (or native_tug / thermal_bar)
+--   3. ALARM_LOOTING -> Delayed native alarm + wanted stars; native silver trolley [F] marked cash inside
+--   4. ESCAPE        -> Leave vault & lose wanted level to finish heist and start cooldown
 
 local CONFIG = require("@/config")
 local VAULT_SITES = require("@/vault_catalog")
 local Prompt = require("@/prompt_helpers")
 
-local STATE_IDLE = "IDLE"
 local STATE_HAS_DRILL = "HAS_DRILL"
 local STATE_DRILLING = "DRILLING"
 local STATE_LOOTING = "ALARM_LOOTING"
@@ -18,20 +16,12 @@ local STATE_ESCAPE = "ESCAPE"
 
 local state = {
 	ready = false,
-	phase = STATE_IDLE,
+	phase = STATE_HAS_DRILL,
 	status = "Initializing...",
-	pickup = {
-		name = CONFIG.default_pickup.name,
-		x = CONFIG.default_pickup.x,
-		y = CONFIG.default_pickup.y,
-		z = CONFIG.default_pickup.z,
-		radius = CONFIG.default_pickup.radius,
-	},
 
 	active_site = nil, -- VaultSite currently being drilled / looted
 	nearest_site = nil,
 	nearest_site_dist = 99999.0,
-	dist_to_pickup = 99999.0,
 
 	-- Drill mini-game state
 	drill_progress = 0.0,
@@ -39,8 +29,6 @@ local state = {
 	overheat_timer = 0.0,
 
 	-- Spawned props / loot state
-	ground_bag_entity = nil,
-	ground_bag_prompt = nil,
 	vault_prompt = nil,
 	vault_prompt_site_id = nil,
 	vault_prompt_door_open = false,
@@ -49,8 +37,6 @@ local state = {
 	held_open_doors = {}, -- { door_id_str } kept open during ALARM_LOOTING
 	held_open_locked = {}, -- { [door_id_str] = true } once locked wide open
 	last_door_hold_poll = 0.0,
-	bag_entity = nil,
-	bag_attached = false,
 	drill_entity = nil,
 	cut_ptfx_handle = nil,
 	cut_ptfx_started = false,
@@ -61,16 +47,13 @@ local state = {
 	cut_soundbank_id = nil,
 	cut_sound_id = nil,
 	cut_sound_started = false,
-	pending_spawns = {}, -- { { req_id, kind ("ground_bag" | "bag" | "loot"), model, loot_index, elapsed } }
+	pending_spawns = {}, -- { { req_id, kind ("drill" | "loot" | "loot_deco"), model, loot_index, elapsed } }
 	loot_items = {}, -- { { x, y, z, entity, prompt, collected, value, label } }
 	spawned_trolleys = {}, -- { [site_id] = entity_handle }
 	total_collected = 0,
 	lifetime_earnings = 0,
-	cooldowns = {}, -- site_id -> os.time() expiry (unix seconds)
+	cooldowns = {}, -- site_id -> remaining seconds
 
-	-- Thread-safe UI/command queue (never call vise.native.call from UI callbacks)
-	pending_action = nil, -- "reset" | "clear_cooldowns"
-	show_hud = false,
 	elapsed_sec = 0.0,
 	last_wanted_poll = 0.0,
 	current_wanted = 0,
@@ -98,12 +81,6 @@ local function is_nonzero_id(id: any): boolean
 end
 
 local function load_persisted()
-	local saved_pickup = vise.storage.get("pickup")
-	if type(saved_pickup) == "table" and type(saved_pickup.x) == "number" then
-		state.pickup.x = saved_pickup.x
-		state.pickup.y = saved_pickup.y
-		state.pickup.z = saved_pickup.z
-	end
 	local saved_earn = vise.storage.get("lifetime_earnings")
 	if type(saved_earn) == "number" then
 		state.lifetime_earnings = saved_earn
@@ -112,14 +89,6 @@ local function load_persisted()
 	if type(saved_cd) == "table" then
 		state.cooldowns = saved_cd
 	end
-end
-
-local function save_pickup()
-	vise.storage.set("pickup", {
-		x = state.pickup.x,
-		y = state.pickup.y,
-		z = state.pickup.z,
-	})
 end
 
 local function save_cooldowns()
@@ -227,87 +196,6 @@ local function queue_object_spawn(kind: string, model_name_or_hash: string, x: n
 	return nil
 end
 
-local function attach_bag_handle_to_player(bag: any, ped: any)
-	if not ped or not vise.native.handle_valid(ped) or not vise.native.handle_valid(bag) then
-		return
-	end
-	local bone = CONFIG.bag_attach.bone_id
-	local a = CONFIG.bag_attach
-	local ok_att = pcall(
-		vise.native.call,
-		"ENTITY::ATTACH_ENTITY_TO_ENTITY",
-		"h,h,i32,v3,v3,b,b,b,b,i32,b->",
-		bag,
-		ped,
-		bone,
-		a.ox,
-		a.oy,
-		a.oz,
-		a.rx,
-		a.ry,
-		a.rz,
-		true,
-		true,
-		false,
-		true,
-		1,
-		true
-	)
-	state.bag_entity = bag
-	state.bag_attached = ok_att == true
-	log_msg(
-		string.format(
-			"Bag attached (bone=%d pos=%.2f,%.2f,%.2f rot=%.1f,%.1f,%.1f ok=%s)",
-			bone,
-			a.ox,
-			a.oy,
-			a.oz,
-			a.rx,
-			a.ry,
-			a.rz,
-			tostring(ok_att)
-		)
-	)
-end
-
-local function clear_ground_bag_prop()
-	if state.ground_bag_prompt then
-		Prompt.remove(state.ground_bag_prompt)
-		state.ground_bag_prompt = nil
-	end
-	delete_prop(state.ground_bag_entity, false)
-	state.ground_bag_entity = nil
-end
-
-local function spawn_ground_pickup_bag(px: number, py: number, pz: number)
-	clear_ground_bag_prop()
-	local ground_z = pz - 0.85
-	state.pickup.x = math.floor(px * 100 + 0.5) / 100
-	state.pickup.y = math.floor(py * 100 + 0.5) / 100
-	state.pickup.z = math.floor(pz * 100 + 0.5) / 100
-	save_pickup()
-	local bag_target = (CONFIG.use_native_carry_bag and CONFIG.models.bag_hash64) or CONFIG.models.bag
-	queue_object_spawn("ground_bag", bag_target, px, py, ground_z, nil)
-	state.status = string.format("Bag dropped at (%.1f, %.1f) - Press [F/%s] to pick up", state.pickup.x, state.pickup.y, CONFIG.key_interact)
-	log_msg(string.format("Ground pickup bag spawned (%s) at (%.2f, %.2f, %.2f)", bag_target, px, py, ground_z))
-end
-
-local function attach_bag_to_player(ped: any, px: number, py: number, pz: number)
-	if CONFIG.use_native_carry_bag then
-		-- Avoid manual waist/hip ATTACH_ENTITY_TO_ENTITY; keep native shoulder carry clean.
-		local ok_cs, is_carrying = pcall(vise.native.call, "ENTITY::_GET_IS_CARRYING_SOMETHING", "h->b", ped)
-		log_msg(string.format("Using native carry bag (already_carrying=%s ok=%s)", tostring(is_carrying), tostring(ok_cs)))
-		return
-	end
-	delete_prop(state.bag_entity, state.bag_attached)
-	state.bag_entity = nil
-	state.bag_attached = false
-	if not ped then
-		return
-	end
-	queue_object_spawn("bag", CONFIG.models.bag, px, py, pz + 0.5, nil)
-end
-
 local function poll_pending_spawns(dt: number, ped: any)
 	if #state.pending_spawns == 0 then
 		return
@@ -334,17 +222,7 @@ local function poll_pending_spawns(dt: number, ped: any)
 			local valid = vise.native.handle_valid(handle)
 			log_msg(string.format("Spawn READY: %s '%s' (handle_valid=%s)", entry.kind, entry.model, tostring(valid)))
 			if valid then
-				if entry.kind == "ground_bag" then
-					state.ground_bag_entity = handle
-					pcall(vise.native.call, "OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", "h->", handle)
-					local ok_p1 = pcall(vise.native.call, "ENTITY::_SET_PORTABLE_ENTITY_CARRY_ENABLED", "h,b->", handle, true)
-					local ok_p2 = pcall(vise.native.call, "ENTITY::_SET_ENTITY_CARRIABLE_FLAG", "h,u64,b->", handle, 1, true)
-					local ok_p3 = pcall(vise.native.call, "OBJECT::_SET_ENTITY_PICKUP_REGISTERED", "h,b->", handle, true)
-					local ok_p4 = pcall(vise.native.call, "ENTITY::_SET_ENTITY_CARRYING_FLAG", "h,u64,b->", handle, 1, true)
-					log_msg(string.format("Stash bag flags: portable=%s carriable=%s pickup_reg=%s carrying_flag=%s", tostring(ok_p1), tostring(ok_p2), tostring(ok_p3), tostring(ok_p4)))
-				elseif entry.kind == "bag" then
-					attach_bag_handle_to_player(handle, ped)
-				elseif entry.kind == "drill" then
+				if entry.kind == "drill" then
 					if ped and vise.native.handle_valid(ped) then
 						local a = CONFIG.drill_attach
 						pcall(
@@ -565,7 +443,7 @@ end
 
 local function stop_cut_scenario(ped: any)
 	if state.cut_anim_started and ped and vise.native.handle_valid(ped) then
-		pcall(vise.native.call, "TASK::CLEAR_PED_TASKS", "h->", ped)
+		pcall(vise.native.call, "TASK::CLEAR_PED_TASKS", "h,b,b->", ped, true, false)
 	end
 	state.cut_anim_started = false
 end
@@ -673,12 +551,6 @@ local function clear_loot_props()
 		end
 	end
 	state.loot_items = {}
-end
-
-local function clear_bag_prop()
-	delete_prop(state.bag_entity, state.bag_attached)
-	state.bag_entity = nil
-	state.bag_attached = false
 end
 
 local function unlock_and_open_doors_near(x: number, y: number, z: number, radius: number): number
@@ -904,13 +776,11 @@ end
 local function reset_robbery(reason: string)
 	clear_drill_prop()
 	clear_loot_props()
-	clear_bag_prop()
-	clear_ground_bag_prop()
 	clear_vault_prompt()
 	if not string.find(reason, "ESCAPED", 1, true) then
 		clear_held_open_doors()
 	end
-	state.phase = CONFIG.require_stash_bag and STATE_IDLE or STATE_HAS_DRILL
+	state.phase = STATE_HAS_DRILL
 	state.active_site = nil
 	state.drill_progress = 0.0
 	state.drill_heat = 0.0
@@ -1073,8 +943,214 @@ end
 local queue_native_trolley_fill: (site: any, kt: any, heading_rad: number, only_if_looted: boolean) -> ()
 local queue_spawned_native_trolley: (site: any, stp: any, heading_rad: number) -> ()
 
+-- Native blowtorch cutting minigame via an aligned invisible shipping container (prop_am_con_container_02a)
+local container_mg = {
+	req = 0,
+	ent = nil :: any,
+	dx = 0.0,
+	dy = 0.0,
+	dz = 0.0,
+	cx = 0.0,
+	cy = 0.0,
+	cz = 0.0,
+	in_x = 0.0,
+	in_y = 0.0,
+	depth = 1.15,
+	z_off = -0.45,
+	side_off = -0.35,
+	scale = 0.40,
+	alpha = 255,
+	hdg_rad = 0.0,
+	ready = false,
+	started_cut = false,
+	cut_done = false,
+	cut_done_at = 0.0,
+	last_poll = 0.0,
+	last_en0 = nil :: any,
+}
+
+local function clear_container_minigame()
+	if container_mg.req ~= 0 then
+		pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", container_mg.req)
+		container_mg.req = 0
+	end
+	if container_mg.ent and vise.native.handle_valid(container_mg.ent) then
+		local ent = container_mg.ent
+		local old_x, old_y, old_z = container_mg.cx, container_mg.cy, container_mg.cz
+		container_mg.ent = nil
+		pcall(vise.native.call, "OBJECT::_FORCE_PROP_STATE", "h,u32->", ent, 0xBBD57BED)
+		pcall(vise.native.call, "ENTITY::_REQUEST_ENTITY_PROP_STATE_UPDATE", "h,i32,i32,i32->", ent, 0, 0, 0)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", ent, false, false)
+		pcall(vise.native.call, "ENTITY::SET_ENTITY_COLLISION", "h,b,b->", ent, false, false)
+		pcall(
+			vise.native.call,
+			"ENTITY::SET_ENTITY_COORDS_NO_OFFSET",
+			"h,v3,b,b,b,f32->",
+			ent,
+			old_x,
+			old_y,
+			old_z - 50.0,
+			false,
+			false,
+			false,
+			0.0
+		)
+		delete_prop(ent, false)
+	else
+		container_mg.ent = nil
+	end
+	container_mg.ready = false
+	container_mg.started_cut = false
+	container_mg.cut_done = false
+	container_mg.cut_done_at = 0.0
+	container_mg.last_poll = 0.0
+	container_mg.last_en0 = nil
+end
+
+local function start_container_minigame(site: any, px: number, py: number, pz: number, heading_rad: number)
+	clear_container_minigame()
+	local dx, dy, dz = site.x, site.y, site.z + 1.15
+	local kdp = CONFIG.models.known_door_prompt_pos and CONFIG.models.known_door_prompt_pos[site.id]
+	if kdp then
+		dx, dy, dz = kdp.x, kdp.y, kdp.z
+	end
+	-- Use exact MLO portal inward normal when available so container doors sit strictly parallel to the vault door
+	local in_x, in_y
+	if kdp and type(kdp.in_x) == "number" and type(kdp.in_y) == "number" then
+		in_x, in_y = kdp.in_x, kdp.in_y
+	else
+		local vx, vy = dx - px, dy - py
+		local dlen = math.sqrt(vx * vx + vy * vy)
+		if dlen > 0.15 then
+			in_x, in_y = vx / dlen, vy / dlen
+		else
+			in_x, in_y = -math.sin(heading_rad), math.cos(heading_rad)
+		end
+	end
+	local hdg_rad = math.atan2(-in_x, in_y)
+	local depth = (kdp and type(kdp.depth) == "number") and kdp.depth or ((CONFIG.minigame and CONFIG.minigame.container_door_depth) or 1.15)
+	local z_off = (kdp and type(kdp.z_off) == "number") and kdp.z_off or ((CONFIG.minigame and CONFIG.minigame.container_z_offset) or -0.45)
+	local default_side = (kdp and kdp.door_side == "l")
+		and ((CONFIG.minigame and CONFIG.minigame.container_side_offset_left) or -0.25)
+		or ((CONFIG.minigame and CONFIG.minigame.container_side_offset_right) or 0.30)
+	local side_off = (kdp and type(kdp.side_off) == "number") and kdp.side_off or default_side
+	local scale = (CONFIG.minigame and CONFIG.minigame.container_scale) or 0.40
+	container_mg.alpha = (CONFIG.minigame and CONFIG.minigame.container_alpha) or 0
+	-- Right vector when facing into vault (in_x, in_y) is (in_y, -in_x)
+	local right_x, right_y = in_y, -in_x
+	local cx = dx + in_x * depth + right_x * side_off
+	local cy = dy + in_y * depth + right_y * side_off
+	local cz = dz + z_off
+	container_mg.dx, container_mg.dy, container_mg.dz = dx, dy, dz
+	container_mg.cx, container_mg.cy, container_mg.cz = cx, cy, cz
+	container_mg.in_x, container_mg.in_y = in_x, in_y
+	container_mg.depth = depth
+	container_mg.z_off = z_off
+	container_mg.side_off = side_off
+	container_mg.scale = scale
+	container_mg.hdg_rad = hdg_rad
+	local model_hash = (CONFIG.minigame and CONFIG.minigame.container_model) or "0x30C4EDFF75B22870"
+	local ok_c, req = pcall(vise.native.call, "VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", model_hash, cx, cy, cz, true)
+	if ok_c and type(req) == "number" and req ~= 0 then
+		container_mg.req = req
+		log_msg(string.format("Container cut minigame queued at %s center=(%.2f,%.2f,%.2f) hdg_rad=%.3f req=%d", site.name, cx, cy, cz, hdg_rad, req))
+	else
+		log_msg("Container cut minigame spawn failed -> falling back to native_tug")
+		start_native_minigame(site, px, py, pz, heading_rad)
+	end
+end
+
+local function bind_container_to_ped_room(ent: any, ped: any)
+	if not ent or not ped or not vise.native.handle_valid(ent) or not vise.native.handle_valid(ped) then
+		return
+	end
+	local ok_i, int_id = pcall(vise.native.call, "INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
+	local ok_r, room_key = pcall(vise.native.call, "INTERIOR::GET_ROOM_KEY_FROM_ENTITY", "h->u32", ped)
+	if ok_i and ok_r and type(int_id) == "number" and int_id ~= 0 and type(room_key) == "number" and room_key ~= 0 then
+		local ok_f = pcall(vise.native.call, "INTERIOR::FORCE_ROOM_FOR_ENTITY", "h,i32,u32->", ent, int_id, room_key)
+		log_msg(string.format("Container FORCE_ROOM_FOR_ENTITY int=%d room=0x%08X ok=%s", int_id, room_key, tostring(ok_f)))
+	end
+end
+
+local function tick_container_minigame(now: number, ped: any): boolean
+	if container_mg.req ~= 0 then
+		local ok_r, st, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", container_mg.req)
+		if ok_r and st == 2 and ent and vise.native.handle_valid(ent) then
+			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", container_mg.req)
+			container_mg.req = 0
+			container_mg.ent = ent
+			local alpha = (CONFIG.minigame and CONFIG.minigame.container_alpha) or 0
+			local scale = (CONFIG.minigame and CONFIG.minigame.container_scale) or 1.0
+			local ok_sc = true
+			if scale ~= 1.0 then
+				ok_sc = pcall(vise.native.call, "OBJECT::_SET_OBJECT_SCALE", "h,f32->", ent, scale)
+			end
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", ent, container_mg.hdg_rad)
+			pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ent, true)
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ent, true)
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", ent, true, false)
+			pcall(vise.native.call, "ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", ent, alpha, false)
+			if ped and vise.native.handle_valid(ped) then
+				pcall(vise.native.call, "ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ent, ped, false)
+				pcall(vise.native.call, "ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", ped, ent, false)
+			end
+			-- Force vanilla 0-slot empty Prop State (0xBBD57BED) so the container never spawns random construction debris
+			pcall(vise.native.call, "OBJECT::_FORCE_PROP_STATE", "h,u32->", ent, 0xBBD57BED)
+			pcall(vise.native.call, "ENTITY::_REQUEST_ENTITY_PROP_STATE_UPDATE", "h,i32,i32,i32->", ent, 0, 0, 0)
+			bind_container_to_ped_room(ent, ped)
+			local ok_ec, ex, ey, ez = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ent, true)
+			local ok_gh, actual_hdg = pcall(vise.native.call, "ENTITY::GET_ENTITY_HEADING", "h->f32", ent)
+			local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", ent, 0)
+			container_mg.ready = true
+			log_msg(string.format("Container cut minigame READY pos=(%.2f,%.2f,%.2f) scale=%.2f(ok=%s) want_hdg=%.3f actual_hdg=%.3f(ok=%s) en0=%s alpha=%d",
+				ex or 0, ey or 0, ez or 0, scale, tostring(ok_sc), container_mg.hdg_rad, actual_hdg or -999, tostring(ok_gh), tostring(ok_en and en0), alpha))
+		elseif ok_r and st ~= 0 and st ~= 1 then
+			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", container_mg.req)
+			container_mg.req = 0
+			return false
+		end
+		return true
+	end
+
+	if not container_mg.ent or not vise.native.handle_valid(container_mg.ent) then
+		return false
+	end
+
+	if now - container_mg.last_poll < 0.05 then
+		return true
+	end
+	container_mg.last_poll = now
+
+	local ok_fl, fl = pcall(vise.native.call, "ENTITY::_IS_ENTITY_FULLY_LOOTED", "h->b", container_mg.ent)
+	local ok_cs, cs = pcall(vise.native.call, "ENTITY::_GET_IS_CARRYING_SOMETHING", "h->b", ped)
+	local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", container_mg.ent, 0)
+	local en0_val = (ok_en and en0) == true
+	if container_mg.last_en0 ~= en0_val then
+		container_mg.last_en0 = en0_val
+		log_msg(string.format("Container cut en0 changed -> %s (depth=%.2f hdg=%.3f)", tostring(en0_val), container_mg.depth, container_mg.hdg_rad))
+	end
+	if ok_cs and cs and not container_mg.started_cut then
+		container_mg.started_cut = true
+		state.drill_progress = 0.25
+		log_msg("Container cut minigame started (blowtorch active)")
+	end
+	if ok_fl and fl and not container_mg.cut_done then
+		container_mg.cut_done = true
+		container_mg.cut_done_at = now
+		state.drill_progress = 1.0
+		clear_container_minigame()
+		local ok_clr = false
+		if ped and vise.native.handle_valid(ped) then
+			ok_clr = pcall(vise.native.call, "TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", ped, false, true)
+		end
+		log_msg(string.format("Container cut minigame completed (_IS_ENTITY_FULLY_LOOTED=true) -> CLEAR_PED_TASKS_IMMEDIATELY ok=%s", tostring(ok_clr)))
+	end
+	return true
+end
+
 local function update_drill_minigame(dt: number, ped: any, px: number, py: number, pz: number, heading_rad: number)
 	if CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort) then
+		clear_container_minigame()
 		clear_native_minigame()
 		stop_cut_scenario(ped)
 		clear_drill_prop()
@@ -1086,7 +1162,14 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		return
 	end
 
-	if CONFIG.minigame.use_native_minigame and (native_mg.req ~= 0 or native_mg.id ~= 0) then
+	if container_mg.req ~= 0 or (container_mg.ent and vise.native.handle_valid(container_mg.ent)) then
+		tick_container_minigame(state.elapsed_sec, ped)
+		state.status = string.format(
+			"Cutting %s ([F] Cut Vault Door | [%s] Cancel)",
+			state.active_site and state.active_site.name or "Vault",
+			CONFIG.key_abort or "None"
+		)
+	elseif CONFIG.minigame.use_native_minigame and (native_mg.req ~= 0 or native_mg.id ~= 0) then
 		tick_native_minigame()
 		state.status = string.format(
 			"Native Minigame %s: %d%% ([F] Play | [%s] Cancel)",
@@ -1128,6 +1211,7 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 
 	if state.drill_progress >= 1.0 and state.active_site then
 		local site = state.active_site
+		clear_container_minigame()
 		clear_native_minigame()
 		stop_cut_scenario(ped)
 		clear_drill_prop()
@@ -1145,7 +1229,6 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		if hp and dist3(ppx, ppy, ppz, site.x, site.y, site.z) > 3.0 then
 			unlock_and_open_doors_near(ppx, ppy, ppz, 4.0)
 		end
-		clear_bag_prop()
 		local min_d = (CONFIG.hooks and CONFIG.hooks.alarm_delay_min_sec) or 10.0
 		local max_d = (CONFIG.hooks and CONFIG.hooks.alarm_delay_max_sec) or 30.0
 		if max_d > 0.0 then
@@ -1306,10 +1389,8 @@ local function init()
 		return
 	end
 	state.ready = true
-	state.phase = CONFIG.require_stash_bag and STATE_IDLE or STATE_HAS_DRILL
-	state.status = CONFIG.require_stash_bag
-		and string.format("Ready (%d vault sites) | Pick up stash bag", #VAULT_SITES)
-		or string.format("Ready (%d vault sites) | Go to any vault door", #VAULT_SITES)
+	state.phase = STATE_HAS_DRILL
+	state.status = string.format("Ready (%d vault sites) | Go to any vault door", #VAULT_SITES)
 	log_msg(state.status)
 end
 
@@ -1529,32 +1610,6 @@ vise.on_tick(function(dt_seconds: number)
 		end
 	end
 
-	-- Handle queued UI / menu actions safely on script tick
-	if state.pending_action then
-		local act = state.pending_action
-		state.pending_action = nil
-		if act == "set_pickup" and has_pos then
-			clear_vault_prompt()
-			spawn_ground_pickup_bag(px, py, pz)
-			state.phase = STATE_IDLE
-		elseif act == "give_drill" then
-			attach_bag_to_player(ped, px, py, pz)
-			state.phase = STATE_HAS_DRILL
-			state.status = "Heist drill equipped (duffel bag on back)"
-		elseif act == "reattach_bag" and state.bag_entity and ped then
-			attach_bag_handle_to_player(state.bag_entity, ped)
-		elseif act == "force_unlock" and state.nearest_site then
-			unlock_and_open_doors_near(state.nearest_site.x, state.nearest_site.y, state.nearest_site.z, CONFIG.door_unlock_radius)
-		elseif act == "clear_cooldowns" then
-			state.cooldowns = {}
-			save_cooldowns()
-			state.status = "All vault cooldowns cleared"
-			log_msg(state.status)
-		elseif act == "reset" then
-			reset_robbery("Robbery reset by user")
-		end
-	end
-
 	if not has_pos then
 		return
 	end
@@ -1575,34 +1630,9 @@ vise.on_tick(function(dt_seconds: number)
 		end
 	end
 
-	if vise.input.just_pressed(CONFIG.key_set_pickup) then
-		clear_vault_prompt()
-		spawn_ground_pickup_bag(px, py, pz)
-		state.phase = STATE_IDLE
-	end
-
-	state.dist_to_pickup = dist3(px, py, pz, state.pickup.x, state.pickup.y, state.pickup.z)
 	state.nearest_site, state.nearest_site_dist = find_nearest_site(px, py, pz)
 
-	if state.phase == STATE_IDLE then
-		-- Detect when the player picks up the native stash bag (0xCC8B2EC5037E818D)
-		local ok_cs, is_carrying = pcall(vise.native.call, "ENTITY::_GET_IS_CARRYING_SOMETHING", "h->b", ped)
-		if ok_cs and is_carrying then
-			local ok_ce, carried_ent = pcall(vise.native.call, "PED::_GET_FIRST_ENTITY_PED_IS_CARRYING", "h->h", ped)
-			if ok_ce and vise.native.handle_valid(carried_ent) then
-				state.bag_entity = carried_ent
-				state.bag_attached = true
-				state.ground_bag_entity = nil
-				state.phase = STATE_HAS_DRILL
-				state.status = "Stash bag equipped! Go to any vault door"
-				log_msg("Detected native stash bag equipped -> HAS_DRILL")
-				return
-			end
-		end
-		if state.dist_to_pickup <= state.pickup.radius then
-			state.status = "Pick up the stash bag [F] on ground"
-		end
-	elseif state.phase == STATE_HAS_DRILL then
+	if state.phase == STATE_HAS_DRILL then
 		local site = state.nearest_site
 		update_vault_prompt(site, state.nearest_site_dist, px, py, pz)
 		local v_prompt_pressed = false
@@ -1638,7 +1668,11 @@ vise.on_tick(function(dt_seconds: number)
 						state.drill_heat = 0.0
 						state.overheat_timer = 0.0
 						state.phase = STATE_DRILLING
-						if CONFIG.minigame.use_native_minigame then
+						local mg_mode = (CONFIG.minigame and CONFIG.minigame.mode) or (CONFIG.minigame.use_native_minigame and "native_tug" or "thermal_bar")
+						if mg_mode == "container_cut" then
+							start_container_minigame(site, px, py, pz, heading)
+							log_msg("Started invisible container blowtorch cutting minigame at " .. site.name)
+						elseif mg_mode == "native_tug" then
 							start_native_minigame(site, px, py, pz, heading)
 							log_msg("Started native minigame (0xC52AEB1E) at " .. site.name)
 						else
@@ -1658,77 +1692,13 @@ vise.on_tick(function(dt_seconds: number)
 	end
 end)
 
-if vise.ui and vise.ui.on_menu then
-	vise.ui.on_menu(function()
-		vise.ui.text(string.format("Open All Vaults | %d sites | Phase: %s", #VAULT_SITES, state.phase))
-		if state.nearest_site then
-			vise.ui.text(string.format("Nearest: %s (%.1fm)", state.nearest_site.name, state.nearest_site_dist))
-		end
-		if vise.ui.button("Clear All Cooldowns") then
-			state.pending_action = "clear_cooldowns"
-		end
-		if vise.ui.button("Reset Robbery State") then
-			state.pending_action = "reset"
-		end
-		if vise.ui.button("Toggle Status HUD") then
-			state.show_hud = not state.show_hud
-		end
-	end)
-end
-
-local hud_font_title = nil
-local hud_font_body = nil
-local hud_font_tried = false
-
-if vise.ui and vise.ui.on_hud then
-	vise.ui.on_hud(function()
-		if not state.show_hud then
-			return
-		end
-		if not hud_font_tried and vise.ui.load_font then
-			hud_font_tried = true
-			hud_font_title = vise.ui.load_font("seguisb.ttf", 30)
-			hud_font_body = vise.ui.load_font("seguisb.ttf", 24)
-			log_msg(string.format("HUD fonts (root): title=%s body=%s", tostring(hud_font_title), tostring(hud_font_body)))
-		end
-		local x, y, w = 32, 110, 640
-		local h = (state.phase == STATE_DRILLING) and 196 or 148
-		vise.ui.draw_rect(x, y, w, h, 0.04, 0.07, 0.10, 0.88, 14.0)
-		vise.ui.draw_rect(x, y, w, 5, 0.96, 0.68, 0.18, 0.98, 2.5)
-
-		local header = string.format("VAULT HEIST  |  %s", state.phase)
-		vise.ui.draw_text(x + 20, y + 16, header, 0.98, 0.82, 0.36, 1.0, hud_font_title)
-		vise.ui.draw_text(x + 20, y + 48, state.status, 0.96, 0.96, 0.96, 1.0, hud_font_body)
-
-		local near_line = "Nearest vault: scanning..."
-		if state.nearest_site then
-			near_line = string.format("Nearest: %s (%.1fm)  |  Bag: %.1fm", state.nearest_site.name, state.nearest_site_dist, state.dist_to_pickup)
-		end
-		vise.ui.draw_text(x + 20, y + 78, near_line, 0.62, 0.88, 0.96, 1.0, hud_font_body)
-
-		local footer_y = y + 110
-		if state.phase == STATE_DRILLING then
-			local bar_w = w - 40
-			vise.ui.draw_rect(x + 20, y + 110, bar_w, 14, 0.16, 0.20, 0.24, 0.95, 5.0)
-			vise.ui.draw_rect(x + 20, y + 110, math.max(4, bar_w * state.drill_progress), 14, 0.22, 0.86, 0.52, 1.0, 5.0)
-			vise.ui.draw_rect(x + 20, y + 132, bar_w, 14, 0.16, 0.20, 0.24, 0.95, 5.0)
-			vise.ui.draw_rect(x + 20, y + 132, math.max(4, bar_w * state.drill_heat), 14, 0.98, 0.34, 0.24, 1.0, 5.0)
-			footer_y = y + 158
-		end
-
-		local keys = string.format("[%s] Act  [%s] Reset", CONFIG.key_interact, CONFIG.key_abort or "Off")
-		vise.ui.draw_text(x + 20, footer_y, keys, 0.78, 0.82, 0.86, 0.92, hud_font_body)
-	end)
-end
-
 if type(vise.on_unload) == "function" then
 	pcall(vise.on_unload, function(reason: string)
 		if reason ~= "shutdown" then
+			clear_container_minigame()
 			clear_native_minigame()
 			clear_drill_prop()
 			clear_loot_props()
-			clear_bag_prop()
-			clear_ground_bag_prop()
 			clear_vault_prompt()
 		end
 	end)

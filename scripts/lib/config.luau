@@ -1,21 +1,9 @@
--- Configuration for Open All Vaults Heist (VISE Luau)
+-- Configuration for Vault Heist (VISE Luau)
 -- All models below were verified inside the target build's levels.rpf.
 
 local CONFIG = {
-	-- Default tool pickup point (can be overridden in-game via F7 or menu button,
-	-- and is persisted automatically in vise.storage).
-	default_pickup = {
-		name = "Heist Tool Drop",
-		x = -955.0,
-		y = -1110.0,
-		z = 2.5,
-		radius = 3.0,
-	},
-
-	-- Verified prop model names & native carried bag hash from live target build
+	-- Verified prop model names & hashes from live target build
 	models = {
-		bag = "prop_am_con_bag_player_duffle_01a", -- fallback model name
-		bag_hash64 = "0xCC8B2EC5037E818D", -- exact native brown crossbody duffel bag hash caught via _GET_FIRST_ENTITY_PED_IS_CARRYING
 		drill = "prop_am_tool_blowtorch_01a", -- verified live container-cutting blowtorch (alt: prop_am_ld_bank_drill_01a)
 		bank_loot = "0xBD2A16E130122F21", -- REAL native bag-stuffable marked cash entity (passed to _STUFF_ROBBERY_ITEM_FROM_OBJECT)
 		bank_loot_alt = "prop_am_com_cash_bundle_bagged_01b",
@@ -64,46 +52,31 @@ local CONFIG = {
 		spawn_native_trolley_pos = {
 			["174cc7010_1"] = { x = -288.45, y = 2212.60, z = 2.11, hdg = 0.0 }, -- Jewelry Store (nm01b) back-left corner
 		},
-		-- Exact center of vault doorway (from MLO portal corners, z + 1.15m)
+		-- Exact center, inward normal & hinge side ("l" = _1m1_l, "r" = _1m1_r) of all 18 vault doorways
 		known_door_prompt_pos = {
-			["1389c9010_1"] = { x = -725.88, y = -157.01, z = 3.15 },
-			["138b7b010_1"] = { x = -606.77, y = -292.64, z = 3.59 },
-			["13f306010_1"] = { x = -948.02, y = -1089.58, z = 2.79 },
-			["13f530010_1"] = { x = -1289.75, y = -1685.41, z = 4.13 },
-			["13f59c010_1"] = { x = -1321.61, y = -1793.00, z = 4.16 },
-			["16b450010_1"] = { x = 1516.48, y = 1830.70, z = 6.07 },
-			["174cc7010_1"] = { x = -285.71, y = 2213.38, z = 3.26 },
-			["186564010_1"] = { x = 1758.46, y = 1310.85, z = 4.00 },
-			["186596010_1"] = { x = 1786.94, y = 1166.86, z = 4.24 },
-			["18ac09010_1"] = { x = 1626.92, y = 40.11, z = 3.31 },
-			["18ac87010_1"] = { x = 1704.37, y = 61.89, z = 3.51 },
-			["19733b010_1"] = { x = -1365.59, y = 812.36, z = 4.81 },
-			["1a0ec8010_1"] = { x = -1741.39, y = -496.84, z = 4.86 },
-			["1b3e5d010_1"] = { x = -6939.56, y = 289.08, z = 14.54 },
-			["1b6aa1010_1"] = { x = -1398.89, y = 2783.89, z = 10.97 },
-			["1ba85e010_1"] = { x = -5053.14, y = -3283.75, z = 3.39 },
-			["fa8a7010_1"] = { x = -368.35, y = 1614.56, z = 3.09 },
-			["fa8a7010_2"] = { x = 1397.06, y = 371.66, z = 3.86 },
+			["1389c9010_1"] = { x = -725.88, y = -157.01, z = 3.15, in_x = -1.0000, in_y = 0.0000, door_side = "l" },
+			["138b7b010_1"] = { x = -606.77, y = -292.64, z = 3.59, in_x = 0.0000, in_y = -1.0000, door_side = "l" },
+			["13f306010_1"] = { x = -948.02, y = -1089.58, z = 2.79, in_x = -0.9397, in_y = 0.3420, door_side = "r" },
+			["13f530010_1"] = { x = -1289.75, y = -1685.41, z = 4.13, in_x = -0.9063, in_y = 0.4226, door_side = "r" },
+			["13f59c010_1"] = { x = -1321.61, y = -1793.00, z = 4.16, in_x = -0.8660, in_y = 0.5000, door_side = "r" },
+			["16b450010_1"] = { x = 1516.48, y = 1830.70, z = 6.07, in_x = -0.0872, in_y = -0.9962, door_side = "l" },
+			["174cc7010_1"] = { x = -285.71, y = 2213.38, z = 3.26, in_x = -0.9962, in_y = -0.0871, door_side = "l" },
+			["186564010_1"] = { x = 1758.46, y = 1310.85, z = 4.00, in_x = 0.9978, in_y = -0.0663, door_side = "r" },
+			["186596010_1"] = { x = 1786.94, y = 1166.86, z = 4.24, in_x = 0.0000, in_y = 1.0000, door_side = "r" },
+			["18ac09010_1"] = { x = 1626.92, y = 40.11, z = 3.31, in_x = -0.0872, in_y = 0.9962, door_side = "r" },
+			["18ac87010_1"] = { x = 1704.37, y = 61.89, z = 3.51, in_x = 0.0000, in_y = 1.0000, door_side = "l" },
+			["19733b010_1"] = { x = -1365.59, y = 812.36, z = 4.81, in_x = -1.0000, in_y = 0.0000, door_side = "l", side_off = -0.30 },
+			["1a0ec8010_1"] = { x = -1741.39, y = -496.84, z = 4.86, in_x = -0.9763, in_y = 0.2165, door_side = "r" },
+			["1b3e5d010_1"] = { x = -6939.56, y = 289.08, z = 14.54, in_x = -0.1218, in_y = 0.9926, door_side = "l" },
+			["1b6aa1010_1"] = { x = -1398.89, y = 2783.89, z = 10.97, in_x = 0.0000, in_y = 1.0000, door_side = "r", depth = 1.25 },
+			["1ba85e010_1"] = { x = -5053.14, y = -3283.75, z = 3.39, in_x = 0.7771, in_y = 0.6294, door_side = "r" },
+			["fa8a7010_1"] = { x = -368.35, y = 1614.56, z = 3.09, in_x = -0.5000, in_y = -0.8660, door_side = "l" },
+			["fa8a7010_2"] = { x = 1397.06, y = 371.66, z = 3.86, in_x = -0.9990, in_y = -0.0437, door_side = "l" },
 		},
 		jewelry_loot = "prop_am_cs_jewel_tray_01a", -- visible jewelry display tray
 	},
 
-	-- Use native carry-slot detection instead of manual hip/waist ATTACH_ENTITY_TO_ENTITY
-	use_native_carry_bag = true,
-	-- Allow drilling any vault door directly with no prerequisite
-	require_stash_bag = false,
-
-	-- Attachment offsets for player ped (root/pelvis fallback when bone_id=-1)
-	-- +Z = up toward upper back, -Y = behind the torso
-	bag_attach = {
-		bone_id = 0, -- root/pelvis index; adjust via F4 menu sliders if needed
-		ox = 0.0,
-		oy = -0.26,
-		oz = 0.36,
-		rx = 0.0,
-		ry = 90.0,
-		rz = 0.0,
-	},
+	-- Attachment offsets for fallback drill prop (root/pelvis index)
 	drill_attach = {
 		bone_id = 0, -- safe root/pelvis index; avoid legacy placeholder bone IDs
 		ox = 0.14,
@@ -128,7 +101,18 @@ local CONFIG = {
 
 	-- Drill / Native Minigame tuning
 	minigame = {
-		use_native_minigame = true, -- use native minigame (0xC52AEB1E) at vault door instead of hold-U thermal bar
+		-- "container_cut": scaled invisible container blowtorch cutting minigame
+		-- "native_tug":    native standalone minigame 0xC52AEB1E (rapid R press, verified across all 18 vaults)
+		-- "thermal_bar":   fallback hold-U thermal drill HUD bar
+		mode = "container_cut",
+		use_native_minigame = true,
+		container_model = "0x30C4EDFF75B22870",
+		container_scale = 0.40, -- 0.40x scale (~2.4m long, ~1.04m tall)
+		container_door_depth = 1.15, -- half-len ~1.21m -> doors sit ~0.06m flush with vault door
+		container_z_offset = -0.45, -- align lock with vault door keypad height (dz)
+		container_side_offset_left = -0.25, -- auto lateral offset for left-hinged doors (mint_door_vault_01a_1m1_l)
+		container_side_offset_right = 0.30, -- auto lateral offset for right-hinged doors (mint_door_vault_01a_1m1_r)
+		container_alpha = 0, -- fully invisible (alpha=0) while keeping native blowtorch cutting active
 		native_minigame_hash = 0xC52AEB1E, -- verified live playable mtype=6 minigame
 		native_anchor_model = "0xA8FDF57D9C40EC8C", -- compact solid non-interactable prop_am_phone_desk_02a (alpha=0 + invincible)
 		progress_rate = 0.22, -- fallback thermal bar: full drill takes ~4.5 s of active drilling
@@ -151,7 +135,6 @@ local CONFIG = {
 
 	-- Keys (chosen to avoid Suspect bindings.ini: F1/F4/F5/F6/F8/F10, E, F, Backspace)
 	key_interact = "U",
-	key_set_pickup = "O", -- optional: drop stash bag pickup spot when require_stash_bag = true
 	key_abort = "P", -- customizable reset/cancel key (e.g. "P", "K", "F9", or set nil to disable)
 	key_debug_tp = nil, -- disabled by default to prevent conflicts
 
