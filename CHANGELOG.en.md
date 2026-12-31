@@ -2,6 +2,12 @@
 
 [中文](CHANGELOG.md)
 
+## v1.1.3 (2026-12-31)
+
+- Added low-power idle sleep: when roaming more than `50m` away from all vaults with no active jobs, coordinate polling drops to `4 Hz` (~`95%` fewer idle native calls).
+- Removed per-tick `GET_ENTITY_HEADING` queries, unused HUD string formatting, redundant anim-dict preloads, and gated debug-only cutting natives behind `debug_logging` (`66%` fewer cutting-poll natives).
+- Auto-stops vault door hold polling once the player moves `>45m` away after escaping, and auto-aborts & cleans up the invisible cutting container if the player walks `>18m` away mid-cut.
+
 ## v1.1.2 (2026-12-31)
 
 - Added `debug_logging = false` in `config.luau` to disable `vise.log` diagnostic output by default, eliminating log noise and disk I/O hitching.

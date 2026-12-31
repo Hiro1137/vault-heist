@@ -39,7 +39,7 @@ Common runner layouts (see the [official VISE install guide](https://github.com/
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE single-directory package manifest (v1.1.2)
+├── vise.mod.json                 # VISE single-directory package manifest (v1.1.3)
 ├── LICENSE                       # MIT License
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation
