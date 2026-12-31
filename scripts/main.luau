@@ -38,6 +38,7 @@ local state = {
 	vault_prompt_door_open_poll = 0.0,
 	held_open_doors = {}, -- { door_id_str } kept open during ALARM_LOOTING
 	held_open_locked = {}, -- { [door_id_str] = true } once locked wide open
+	held_open_origin = nil :: any,
 	last_door_hold_poll = 0.0,
 	drill_entity = nil,
 	cut_ptfx_handle = nil,
@@ -173,14 +174,21 @@ end
 local function get_player()
 	local ok_ped, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
 	if not ok_ped or not ped then
-		return nil, false, 0, 0, 0, 0
+		return nil, false, 0, 0, 0
 	end
 	local ok_pos, x, y, z = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
 	if not ok_pos or type(x) ~= "number" then
-		return ped, false, 0, 0, 0, 0
+		return ped, false, 0, 0, 0
+	end
+	return ped, true, x, y, z
+end
+
+local function get_player_heading(ped: any): number
+	if not ped then
+		return 0.0
 	end
 	local ok_h, hdg = pcall(vise.native.call, "ENTITY::GET_ENTITY_HEADING", "h->f32", ped)
-	return ped, true, x, y, z, (ok_h and type(hdg) == "number") and hdg or 0.0
+	return (ok_h and type(hdg) == "number") and hdg or 0.0
 end
 
 local SPAWN_STATE_PENDING = 1
@@ -625,6 +633,7 @@ local function unlock_and_open_doors_near(x: number, y: number, z: number, radiu
 	end
 	state.held_open_doors = matched
 	state.held_open_locked = {}
+	state.held_open_origin = (#matched > 0) and { x = x, y = y, z = z } or nil
 	state.last_door_hold_poll = 0.0
 	for _, id in ipairs(matched) do
 		pcall(vise.native.call, "OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", id, true, 1, 0, 0)
@@ -642,7 +651,13 @@ local function unlock_and_open_doors_near(x: number, y: number, z: number, radiu
 	return #matched
 end
 
-local function maintain_held_open_doors(now: number)
+local function clear_held_open_doors()
+	state.held_open_doors = {}
+	state.held_open_locked = {}
+	state.held_open_origin = nil
+end
+
+local function maintain_held_open_doors(now: number, has_pos: boolean, px: number, py: number, pz: number)
 	if #state.held_open_doors == 0 then
 		return
 	end
@@ -650,6 +665,11 @@ local function maintain_held_open_doors(now: number)
 		return
 	end
 	state.last_door_hold_poll = now
+	-- Stop polling once the player has left the vault area (e.g. after escaping)
+	if has_pos and state.held_open_origin and dist3(px, py, pz, state.held_open_origin.x, state.held_open_origin.y, state.held_open_origin.z) > 45.0 then
+		clear_held_open_doors()
+		return
+	end
 	for _, id in ipairs(state.held_open_doors) do
 		local ok_i, found_i, _flags, open_ratio =
 			pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", id)
@@ -670,11 +690,6 @@ local function maintain_held_open_doors(now: number)
 			pcall(vise.native.call, "OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", id, 1.0, false, 2)
 		end
 	end
-end
-
-local function clear_held_open_doors()
-	state.held_open_doors = {}
-	state.held_open_locked = {}
 end
 
 local function trigger_alarm_and_wanted(ped: any, site)
@@ -857,15 +872,18 @@ end
 
 local function find_nearest_site(px: number, py: number, pz: number)
 	local best = nil
-	local best_d = 999999.0
+	local best_d2 = 999999999999.0
 	for _, s in ipairs(VAULT_SITES) do
-		local d = dist3(px, py, pz, s.x, s.y, s.z)
-		if d < best_d then
-			best_d = d
+		local dx = px - s.x
+		local dy = py - s.y
+		local dz = pz - s.z
+		local d2 = dx * dx + dy * dy + dz * dz
+		if d2 < best_d2 then
+			best_d2 = d2
 			best = s
 		end
 	end
-	return best, best_d
+	return best, math.sqrt(best_d2)
 end
 
 local native_mg = {
@@ -1211,7 +1229,7 @@ local function tick_container_minigame(now: number, ped: any): boolean
 	return true
 end
 
-local function update_drill_minigame(dt: number, ped: any, px: number, py: number, pz: number, heading_rad: number)
+local function update_drill_minigame(dt: number, ped: any, px: number, py: number, pz: number)
 	if CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort) then
 		clear_container_minigame()
 		clear_native_minigame()
@@ -1221,34 +1239,23 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		state.drill_progress = 0.0
 		state.drill_heat = 0.0
 		state.overheat_timer = 0.0
-		state.status = "Drilling aborted"
 		return
 	end
 
 	if container_mg.req ~= 0 or (container_mg.ent and vise.native.handle_valid(container_mg.ent)) then
 		tick_container_minigame(state.elapsed_sec, ped)
-		state.status = string.format(
-			"Cutting %s ([F] Cut Vault Door | [%s] Cancel)",
-			state.active_site and state.active_site.name or "Vault",
-			CONFIG.key_abort or "None"
-		)
 	elseif CONFIG.minigame.use_native_minigame and (native_mg.req ~= 0 or native_mg.id ~= 0) then
 		tick_native_minigame()
-		state.status = string.format(
-			"Native Minigame %s: %d%% ([F] Play | [%s] Cancel)",
-			state.active_site and state.active_site.name or "Vault",
-			math.floor(state.drill_progress * 100),
-			CONFIG.key_abort or "None"
-		)
 	else
-		update_cut_fx(dt, px, py, pz, heading_rad)
+		if CONFIG.hooks.use_cut_ptfx_fallback then
+			update_cut_fx(dt, px, py, pz, get_player_heading(ped))
+		end
 		update_cut_audio()
 
 		local mg = CONFIG.minigame
 		if state.overheat_timer > 0 then
 			state.overheat_timer = math.max(0, state.overheat_timer - dt)
 			state.drill_heat = math.max(0, state.drill_heat - mg.cool_rate * 0.8 * dt)
-			state.status = string.format("DRILL OVERHEATED! Cooling (%.1fs)", state.overheat_timer)
 			return
 		end
 
@@ -1262,14 +1269,6 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		else
 			state.drill_heat = math.max(0, state.drill_heat - mg.cool_rate * dt)
 		end
-
-		state.status = string.format(
-			"Drilling %s: %d%% | Heat: %d%% (Hold %s)",
-			state.active_site and state.active_site.name or "Vault",
-			math.floor(state.drill_progress * 100),
-			math.floor(state.drill_heat * 100),
-			CONFIG.key_interact
-		)
 	end
 
 	if state.drill_progress >= 1.0 and state.active_site then
@@ -1283,14 +1282,12 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 			state.active_site = nil
 			state.drill_progress = 0.0
 			state.drill_heat = 0.0
-			state.status = "Vault already open (vanilla flow active) - skipped"
 			log_msg("Skipped " .. site.name .. ": door already opened by vanilla flow")
 			return
 		end
 		unlock_and_open_doors_near(site.x, site.y, site.z, CONFIG.door_unlock_radius)
-		local _, hp, ppx, ppy, ppz = get_player()
-		if hp and dist3(ppx, ppy, ppz, site.x, site.y, site.z) > 3.0 then
-			unlock_and_open_doors_near(ppx, ppy, ppz, 4.0)
+		if dist3(px, py, pz, site.x, site.y, site.z) > 3.0 then
+			unlock_and_open_doors_near(px, py, pz, 4.0)
 		end
 		local min_d = (CONFIG.hooks and CONFIG.hooks.alarm_delay_min_sec) or 10.0
 		local max_d = (CONFIG.hooks and CONFIG.hooks.alarm_delay_max_sec) or 30.0
@@ -1306,6 +1303,7 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 			trigger_alarm_and_wanted(ped, site)
 		end
 		state.total_collected = 0
+		local heading_rad = get_player_heading(ped)
 		local kt = (site.kind == "bank") and CONFIG.models.known_trolley_pos and CONFIG.models.known_trolley_pos[site.id] or nil
 		local stp = CONFIG.models.spawn_native_trolley_pos and CONFIG.models.spawn_native_trolley_pos[site.id] or nil
 		local is_native_site = CONFIG.sites_with_native_loot and CONFIG.sites_with_native_loot[site.id]
@@ -1314,23 +1312,19 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 			-- For confirmed vanilla-loot banks, only refill if already fully looted.
 			state.loot_items = {}
 			state.phase = STATE_ESCAPE
-			state.status = "VAULT OPEN! Grab native [F] Marked Cash inside, then lose wanted"
 			queue_native_trolley_fill(site, kt, heading_rad, is_native_site == true)
 		elseif stp and CONFIG.models.native_bank_trolley_states and #CONFIG.models.native_bank_trolley_states > 0 then
 			-- Spawn a real silver trolley in the vault corner and populate native [F] marked cash via Prop State.
 			state.loot_items = {}
 			state.phase = STATE_ESCAPE
-			state.status = "VAULT OPEN! Grab native [F] Marked Cash inside, then lose wanted"
 			queue_spawned_native_trolley(site, stp, heading_rad)
 		elseif is_native_site then
 			state.loot_items = {}
 			state.phase = STATE_ESCAPE
-			state.status = "VAULT OPEN! Grab native loot inside, then lose wanted"
 			log_msg("Smart mode: skipped duplicate loot spawn at " .. site.name .. " (native loot present)")
 		else
 			spawn_vault_loot(site, heading_rad)
 			state.phase = STATE_LOOTING
-			state.status = string.format("VAULT OPEN! Grab %s (%s)", site.kind == "jewelry" and "Jewelry" or "Marked Cash", CONFIG.key_interact)
 		end
 	end
 end
@@ -1396,22 +1390,13 @@ local function update_looting(px: number, py: number, pz: number, ped: any)
 
 	if remaining == 0 then
 		state.phase = STATE_ESCAPE
-		state.status = string.format("Looted $%d! Lose wanted level to finish", state.total_collected)
 		return
 	end
 
 	if state.active_site and dist3(px, py, pz, state.active_site.x, state.active_site.y, state.active_site.z) >= CONFIG.escape_leave_radius then
 		state.phase = STATE_ESCAPE
-		state.status = string.format("Escaping with $%d! Lose wanted level", state.total_collected)
 		return
 	end
-
-	state.status = string.format(
-		"Loot %d left | $%d %s",
-		remaining,
-		state.total_collected,
-		near_item and (string.format("[%s] Grab %s", CONFIG.key_interact, near_item.label)) or ""
-	)
 end
 
 local function update_escape(now: number, ped: any)
@@ -1428,19 +1413,19 @@ local function update_escape(now: number, ped: any)
 
 	if state.current_wanted == 0 then
 		local earned = state.total_collected
-		if earned > 0 and CONFIG.hooks.use_vise_bank_credit and vise.native.resolve("VISE::_BANK_CREDIT") ~= nil then
-			local ok_cr = pcall(vise.native.call, "VISE::_BANK_CREDIT", "i64->i64", earned)
-			log_msg(string.format("VISE::_BANK_CREDIT +$%d (ok=%s)", earned, tostring(ok_cr)))
+		if earned > 0 then
+			if CONFIG.hooks.use_vise_bank_credit and vise.native.resolve("VISE::_BANK_CREDIT") ~= nil then
+				local ok_cr = pcall(vise.native.call, "VISE::_BANK_CREDIT", "i64->i64", earned)
+				log_msg(string.format("VISE::_BANK_CREDIT +$%d (ok=%s)", earned, tostring(ok_cr)))
+			end
+			state.lifetime_earnings += earned
+			save_earnings()
 		end
-		state.lifetime_earnings += earned
-		save_earnings()
 		if state.active_site then
 			state.cooldowns[state.active_site.id] = CONFIG.cooldown_seconds
 			save_cooldowns()
 		end
 		reset_robbery(string.format("ESCAPED! Loot value: $%d (use fence/launder flow)", earned))
-	else
-		state.status = string.format("ESCAPE! Wanted=%d* | Haul=$%d", state.current_wanted, state.total_collected)
 	end
 end
 
@@ -1657,7 +1642,7 @@ vise.on_tick(function(dt_seconds: number)
 		return
 	end
 
-	local ped, has_pos, px, py, pz, heading = get_player()
+	local ped, has_pos, px, py, pz = get_player()
 
 	-- Detect UI language once per session / save reload (triggered when player ped handle changes)
 	if ped and vise.native.handle_valid(ped) and (ped ~= state.last_lang_ped or not state.lang_resolved) and now >= state.lang_retry_at then
@@ -1679,7 +1664,7 @@ vise.on_tick(function(dt_seconds: number)
 
 	poll_pending_spawns(dt, ped)
 	tick_native_trolley_job(dt)
-	maintain_held_open_doors(now)
+	maintain_held_open_doors(now, has_pos, px, py, pz)
 	if state.alarm_pending and now >= state.alarm_fire_at then
 		local a_site = state.alarm_site
 		state.alarm_pending = false
@@ -1721,34 +1706,20 @@ vise.on_tick(function(dt_seconds: number)
 			v_prompt_pressed = true
 		end
 		if site and (v_prompt_pressed or state.nearest_site_dist <= CONFIG.vault_prompt_radius) then
-			local cd, rem = is_on_cooldown(site.id)
-			if cd then
-				state.status = string.format("%s on cooldown (%ds)", site.name, rem)
-			else
-				state.status = string.format("[%s / Prompt] Drill %s (%s)", CONFIG.key_interact, site.name, site.kind)
+			local cd = is_on_cooldown(site.id)
+			if not cd then
 				if v_prompt_pressed or vise.input.just_pressed(CONFIG.key_interact) then
 					if is_any_door_open_near(site.x, site.y, site.z, 2.5) then
-						state.status = site.name .. " already open (vanilla flow active)"
 						log_msg("Skipped prompt at " .. site.name .. ": door already open")
 					else
 						clear_vault_prompt()
 						stop_cut_ptfx()
-						-- Preload verified container-cutting anim/ptfx assets from bf544a02/530a87aa
-						if CONFIG.hooks.cut_ptfx_asset_hash then
-							pcall(vise.native.call, "STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", CONFIG.hooks.cut_ptfx_asset_hash)
-							state.cut_fx_asset_requested = true
-						end
-						if CONFIG.hooks.cut_anim_dict_shared then
-							pcall(vise.native.call, "STREAMING::REQUEST_ANIM_DICT", "u32->", CONFIG.hooks.cut_anim_dict_shared)
-						end
-						if CONFIG.hooks.cut_anim_dict_a then
-							pcall(vise.native.call, "STREAMING::REQUEST_ANIM_DICT", "u32->", CONFIG.hooks.cut_anim_dict_a)
-						end
 						state.active_site = site
 						state.drill_progress = 0.0
 						state.drill_heat = 0.0
 						state.overheat_timer = 0.0
 						state.phase = STATE_DRILLING
+						local heading = get_player_heading(ped)
 						local mg_mode = (CONFIG.minigame and CONFIG.minigame.mode) or (CONFIG.minigame.use_native_minigame and "native_tug" or "thermal_bar")
 						if mg_mode == "container_cut" then
 							start_container_minigame(site, px, py, pz, heading)
@@ -1757,6 +1728,10 @@ vise.on_tick(function(dt_seconds: number)
 							start_native_minigame(site, px, py, pz, heading)
 							log_msg("Started native minigame (0xC52AEB1E) at " .. site.name)
 						else
+							if CONFIG.hooks.use_cut_ptfx_fallback and CONFIG.hooks.cut_ptfx_asset_hash then
+								pcall(vise.native.call, "STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", CONFIG.hooks.cut_ptfx_asset_hash)
+								state.cut_fx_asset_requested = true
+							end
 							start_cut_scenario(ped)
 							log_msg("Started drilling/cutting " .. site.name)
 						end
@@ -1765,7 +1740,7 @@ vise.on_tick(function(dt_seconds: number)
 			end
 		end
 	elseif state.phase == STATE_DRILLING then
-		update_drill_minigame(dt, ped, px, py, pz, heading)
+		update_drill_minigame(dt, ped, px, py, pz)
 	elseif state.phase == STATE_LOOTING then
 		update_looting(px, py, pz, ped)
 	elseif state.phase == STATE_ESCAPE then
