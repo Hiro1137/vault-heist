@@ -23,7 +23,7 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
 
 ## Installation
 
-VISE's install directory varies by runner (**it is not always under `native/`**). Copy the entire `open_all_vaults` folder into the `packages/` directory inside your **VISE root folder** (the folder containing `vise_core.dll`, `vise.ini`, `plugins/`, and `scripts/`; create `packages/` if it does not exist yet):
+VISE's install directory varies by runner (**it is not always under `native/`**). Extract the `packages/` folder from the release zip directly into your **VISE root folder** (the folder containing `vise_core.dll`, `vise.ini`, `plugins/`, and `scripts/`), resulting in:
 
 ```text
 <VISE-root>/packages/open_all_vaults/

@@ -23,7 +23,7 @@
 
 ## 安装方式
 
-不同 Runner 的 VISE 安装目录并不相同（**并非都位于 `native/` 下**）。请将整个 `open_all_vaults` 文件夹放到 **VISE 根目录**（即包含 `vise_core.dll`、`vise.ini`、`plugins/`、`scripts/` 的目录）下的 `packages/` 中（如无 `packages/` 目录请手动新建）：
+不同 Runner 的 VISE 安装目录并不相同（**并非都位于 `native/` 下**）。下载 Release 压缩包后，直接将里面的 `packages/` 文件夹解压到 **VISE 根目录**（即包含 `vise_core.dll`、`vise.ini`、`plugins/`、`scripts/` 的目录）即可，最终路径为：
 
 ```text
 <VISE目录>/packages/open_all_vaults/
