@@ -39,7 +39,7 @@ Common runner layouts (see the [official VISE install guide](https://github.com/
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE single-directory package manifest (v1.1.1)
+├── vise.mod.json                 # VISE single-directory package manifest (v1.1.2)
 ├── LICENSE                       # MIT License
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation
@@ -59,7 +59,8 @@ open_all_vaults/
 | :--- | :---: | :--- |
 | `[F]` (native prompt) / `key_interact` | `F` / `"U"` | Drill the door and take native marked cash |
 | `minigame.mode` | `"container_cut"` | Minigame mode: `"container_cut"` (native invisible blowtorch cut) / `"native_tug"` (mash `R`) / `"thermal_bar"` (hold-key bar) |
-| `prompt_language` | `"auto"` | World prompt language: `"auto"` (follows game UI language) / `"zh"` (Chinese) / `"en"` (English); text is customizable in `prompts` |
+| `prompt_language` | `"auto"` | World prompt language: `"auto"` (detected once per load/save reload) / `"zh"` (Chinese) / `"en"` (English); text is customizable in `prompts` |
+| `debug_logging` | `false` | Diagnostic logging to `vise.log`: disabled by default to avoid log noise; set `true` only when troubleshooting |
 | **`key_abort` (customizable reset key)** | `"P"` | Cancel the current drill, or reset state and close nearby vault doors (change to any key such as `"K"` / `"F9"`; set to `nil` to disable) |
 | `cooldown_seconds` | `5` | Cooldown per vault, in seconds |
 | `hooks.alarm_delay_min_sec` / `max_sec` | `10.0` / `30.0` | Random alarm delay range after drilling, in seconds |

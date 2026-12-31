@@ -2,6 +2,12 @@
 
 [中文](CHANGELOG.md)
 
+## v1.1.2 (2026-12-31)
+
+- Added `debug_logging = false` in `config.luau` to disable `vise.log` diagnostic output by default, eliminating log noise and disk I/O hitching.
+- Hardened vault prompt lifecycle: throttled `Prompt.exists` checks to `0.5s`, added `1.0s` / `1.5s` retry backoff, and added `15m` attach / `17m` clear hysteresis to stop boundary-jitter micro-hitches at bank entrances.
+- Changed auto language detection from 2-second polling to once per session / save reload (triggered when the player ped handle changes).
+
 ## v1.1.1 (2026-12-31)
 
 - Added bilingual in-game world prompts (auto-follows game language between `[F] 切割金库` and `[F] CUT VAULT`, customizable in config).

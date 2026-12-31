@@ -133,8 +133,10 @@ local CONFIG = {
 		["186596010_1"] = true, -- ShoreFront Bank (sb47_2) - confirmed native [F] 带标记的钞票
 	},
 
-	-- Prompt language: "auto" (follow game UI language), "zh" (Chinese), or "en" (English)
+	-- Prompt language: "auto" (follow game UI language, checked once per save load), "zh" (Chinese), or "en" (English)
 	prompt_language = "auto",
+	-- Diagnostic logging to vise.log: disabled by default to avoid log noise / disk I/O hitching.
+	debug_logging = false,
 	prompts = {
 		zh = {
 			drill_vault = "切割金库",

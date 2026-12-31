@@ -31,6 +31,8 @@ local state = {
 	-- Spawned props / loot state
 	vault_prompt = nil,
 	vault_prompt_site_id = nil,
+	vault_prompt_exists_poll = 0.0,
+	vault_prompt_retry_at = 0.0,
 	vault_prompt_door_open = false,
 	vault_prompt_door_open_site_id = nil,
 	vault_prompt_door_open_poll = 0.0,
@@ -62,17 +64,20 @@ local state = {
 	alarm_site = nil :: any,
 	resolved_lang = "en",
 	lang_resolved = false,
-	last_lang_poll = -10.0,
+	last_lang_ped = nil :: any,
+	lang_retry_at = 0.0,
 }
 
 local function log_msg(msg: string)
-	vise.log("[open_all_vaults] " .. msg)
+	if CONFIG.debug_logging == true then
+		vise.log("[open_all_vaults] " .. msg)
+	end
 end
 
-local function resolve_prompt_language(): string
+local function resolve_prompt_language(): (string, boolean)
 	local cfg_lang = CONFIG.prompt_language
 	if cfg_lang == "zh" or cfg_lang == "en" then
-		return cfg_lang
+		return cfg_lang, true
 	end
 	local ok_l, lang_id = pcall(vise.native.call, "LOCALIZATION::GET_CURRENT_LANGUAGE", "->u32")
 	if ok_l and type(lang_id) == "number" then
@@ -81,12 +86,12 @@ local function resolve_prompt_language(): string
 		if not state.lang_resolved or chosen ~= state.resolved_lang then
 			log_msg(string.format("Detected game language hash=0x%08X -> prompt_lang=%s", lang_id, chosen))
 		end
-		return chosen
+		return chosen, true
 	end
 	if not state.lang_resolved then
 		log_msg(string.format("Language detection failed (ok=%s val=%s) -> fallback en", tostring(ok_l), tostring(lang_id)))
 	end
-	return "en"
+	return "en", false
 end
 
 local function get_prompt_text(key: string): string
@@ -500,6 +505,7 @@ local function clear_vault_prompt()
 		state.vault_prompt = nil
 	end
 	state.vault_prompt_site_id = nil
+	state.vault_prompt_exists_poll = 0.0
 end
 
 local function is_any_door_open_near(x: number, y: number, z: number, radius: number): boolean
@@ -522,7 +528,8 @@ local function is_any_door_open_near(x: number, y: number, z: number, radius: nu
 end
 
 local function update_vault_prompt(site, dist: number, px: number, py: number, pz: number)
-	if not site or dist > 15.0 then
+	local max_dist = (state.vault_prompt ~= nil) and 17.0 or 15.0
+	if not site or dist > max_dist then
 		clear_vault_prompt()
 		return
 	end
@@ -558,7 +565,20 @@ local function update_vault_prompt(site, dist: number, px: number, py: number, p
 			end
 		end
 	end
-	if state.vault_prompt_site_id == key and state.vault_prompt and Prompt.exists(state.vault_prompt) then
+	if state.vault_prompt_site_id == key and state.vault_prompt then
+		if (now - state.vault_prompt_exists_poll) < 0.5 then
+			return
+		end
+		state.vault_prompt_exists_poll = now
+		if Prompt.exists(state.vault_prompt) then
+			return
+		end
+		-- Prompt disappeared (e.g. script transition or temporary control loss); back off before recreating
+		clear_vault_prompt()
+		state.vault_prompt_retry_at = now + 1.0
+		return
+	end
+	if now < state.vault_prompt_retry_at then
 		return
 	end
 	clear_vault_prompt()
@@ -566,9 +586,12 @@ local function update_vault_prompt(site, dist: number, px: number, py: number, p
 	if pid then
 		state.vault_prompt = pid
 		state.vault_prompt_site_id = key
+		state.vault_prompt_exists_poll = now
+		state.vault_prompt_retry_at = now + 1.0
 		local pd = dist3(px, py, pz, tx, ty, tz)
 		log_msg(string.format("Vault door prompt attached at %s (key=%s id=%d pos=%.2f,%.2f,%.2f player_dist=%.2f)", site.name, key, pid, tx, ty, tz, pd))
 	else
+		state.vault_prompt_retry_at = now + 1.5
 		log_msg("Vault door prompt failed: " .. tostring(perr))
 	end
 end
@@ -1634,20 +1657,25 @@ vise.on_tick(function(dt_seconds: number)
 		return
 	end
 
-	if not state.lang_resolved or (now - state.last_lang_poll >= 2.0) then
-		state.lang_resolved = true
-		state.last_lang_poll = now
-		local next_lang = resolve_prompt_language()
-		if next_lang ~= state.resolved_lang then
-			state.resolved_lang = next_lang
-			if state.vault_prompt and Prompt.exists(state.vault_prompt) then
-				Prompt.set_text(state.vault_prompt, get_prompt_text("drill_vault"))
+	local ped, has_pos, px, py, pz, heading = get_player()
+
+	-- Detect UI language once per session / save reload (triggered when player ped handle changes)
+	if ped and vise.native.handle_valid(ped) and (ped ~= state.last_lang_ped or not state.lang_resolved) and now >= state.lang_retry_at then
+		local next_lang, ok_lang = resolve_prompt_language()
+		if ok_lang then
+			state.last_lang_ped = ped
+			state.lang_resolved = true
+			if next_lang ~= state.resolved_lang then
+				state.resolved_lang = next_lang
+				if state.vault_prompt and Prompt.exists(state.vault_prompt) then
+					Prompt.set_text(state.vault_prompt, get_prompt_text("drill_vault"))
+				end
+				log_msg("Switched live prompt language -> " .. next_lang)
 			end
-			log_msg("Switched live prompt language -> " .. next_lang)
+		else
+			state.lang_retry_at = now + 5.0
 		end
 	end
-
-	local ped, has_pos, px, py, pz, heading = get_player()
 
 	poll_pending_spawns(dt, ped)
 	tick_native_trolley_job(dt)

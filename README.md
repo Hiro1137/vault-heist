@@ -39,7 +39,7 @@
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE 单目录包清单 (v1.1.1)
+├── vise.mod.json                 # VISE 单目录包清单 (v1.1.2)
 ├── LICENSE                       # MIT 开源协议
 ├── README.md                     # 中文文档
 ├── README.en.md                  # English documentation
@@ -59,7 +59,8 @@ open_all_vaults/
 | :--- | :---: | :--- |
 | `[F]`（原生提示）/ `key_interact` | `F` / `"U"` | 触发钻门、拿取原生带标记钞票 |
 | `minigame.mode` | `"container_cut"` | 小游戏模式：`"container_cut"`（原生隐形焊枪切割）/ `"native_tug"`（原版连按 `R`）/ `"thermal_bar"`（简易进度条） |
-| `prompt_language` | `"auto"` | 世界按键提示语言：`"auto"`（跟随游戏语言自动切换中/英）/ `"zh"`（中文）/ `"en"`（英文），文案可在 `prompts` 中自定义 |
+| `prompt_language` | `"auto"` | 世界按键提示语言：`"auto"`（每次加载/读档时自动检测游戏语言）/ `"zh"`（中文）/ `"en"`（英文），文案可在 `prompts` 中自定义 |
+| `debug_logging` | `false` | 诊断日志开关：默认关闭，避免向 `vise.log` 写入多余调试日志；仅排查问题时设为 `true` |
 | **`key_abort`（可自定义重置键）** | `"P"` | 取消当前钻门，或重置状态并关闭附近金库门（可改成任意按键如 `"K"` / `"F9"`，设为 `nil` 可禁用） |
 | `cooldown_seconds` | `5` | 单个金库冷却时间（秒） |
 | `hooks.alarm_delay_min_sec` / `max_sec` | `10.0` / `30.0` | 钻开后警报随机延迟范围（秒） |
