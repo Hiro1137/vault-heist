@@ -23,17 +23,24 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
 
 ## Installation
 
-Copy the entire `open_all_vaults` folder into the runner's `packages` directory (it loads automatically with hot reload enabled):
+VISE's install directory varies by runner (**it is not always under `native/`**). Copy the entire `open_all_vaults` folder into the `packages/` directory inside your **VISE root folder** (the folder containing `vise_core.dll`, `vise.ini`, `plugins/`, and `scripts/`; create `packages/` if it does not exist yet):
 
 ```text
-<runner>/native/native/packages/open_all_vaults/
+<VISE-root>/packages/open_all_vaults/
 ```
+
+Common runner layouts (see the [official VISE install guide](https://github.com/letilav0/VISE#install-30-seconds) for the full list):
+- **Suspect-Native**: `<runner>/native/native/packages/open_all_vaults/`
+- **VODKA / Tequila / ReVIctory / VIctory / Vesper / LARPSLOP, etc.**: `packages/open_all_vaults/` next to the runner executable
+- **Aura / LarpCity / CNF-Larp / DILIH / Jaxe / Sousa / MiniXS**: `packages/open_all_vaults/` inside `engine/` or `bin/` (next to the runner executable)
+- **Kelvaroq / Coroq**: `packages/open_all_vaults/` inside your extracted `VISE-Kelvaroq` folder
 
 ## Directory layout
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE single-directory package manifest (v1.1.0)
+├── vise.mod.json                 # VISE single-directory package manifest (v1.1.1)
+├── LICENSE                       # MIT License
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation
 ├── CHANGELOG.md                  # Chinese changelog
@@ -56,3 +63,9 @@ open_all_vaults/
 | **`key_abort` (customizable reset key)** | `"P"` | Cancel the current drill, or reset state and close nearby vault doors (change to any key such as `"K"` / `"F9"`; set to `nil` to disable) |
 | `cooldown_seconds` | `5` | Cooldown per vault, in seconds |
 | `hooks.alarm_delay_min_sec` / `max_sec` | `10.0` / `30.0` | Random alarm delay range after drilling, in seconds |
+
+## License & Open-Source Credits
+
+- Licensed under the [MIT License](LICENSE).
+- **[VISE](https://github.com/letilav0/VISE)** (MIT License): Luau scripting runtime, native bridge API, and the shared world-prompt helper module `scripts/lib/prompt_helpers.luau`.
+- **SixNG**: used for offline doorway portal normal, interior placement, and script index analysis.

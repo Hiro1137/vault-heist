@@ -23,17 +23,24 @@
 
 ## 安装方式
 
-将整个 `open_all_vaults` 文件夹复制到运行器的 `packages` 目录即可（启用热重载会自动加载）：
+不同 Runner 的 VISE 安装目录并不相同（**并非都位于 `native/` 下**）。请将整个 `open_all_vaults` 文件夹放到 **VISE 根目录**（即包含 `vise_core.dll`、`vise.ini`、`plugins/`、`scripts/` 的目录）下的 `packages/` 中（如无 `packages/` 目录请手动新建）：
 
 ```text
-<runner>/native/native/packages/open_all_vaults/
+<VISE目录>/packages/open_all_vaults/
 ```
+
+常见 Runner 的 VISE 根目录位置参考（完整列表见 [VISE 官方安装说明](https://github.com/letilav0/VISE#install-30-seconds)）：
+- **Suspect-Native**：`<runner>/native/native/packages/open_all_vaults/`
+- **VODKA / Tequila / ReVIctory / VIctory / Vesper / LARPSLOP 等**：runner 可执行文件同级目录下的 `packages/open_all_vaults/`
+- **Aura / LarpCity / CNF-Larp / DILIH / Jaxe / Sousa / MiniXS**：`engine/` 或 `bin/`（runner 可执行文件同级）下的 `packages/open_all_vaults/`
+- **Kelvaroq / Coroq**：独立解压的 `VISE-Kelvaroq` 目录下的 `packages/open_all_vaults/`
 
 ## 目录结构
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE 单目录包清单 (v1.1.0)
+├── vise.mod.json                 # VISE 单目录包清单 (v1.1.1)
+├── LICENSE                       # MIT 开源协议
 ├── README.md                     # 中文文档
 ├── README.en.md                  # English documentation
 ├── CHANGELOG.md                  # 中文更新日志
@@ -56,3 +63,9 @@ open_all_vaults/
 | **`key_abort`（可自定义重置键）** | `"P"` | 取消当前钻门，或重置状态并关闭附近金库门（可改成任意按键如 `"K"` / `"F9"`，设为 `nil` 可禁用） |
 | `cooldown_seconds` | `5` | 单个金库冷却时间（秒） |
 | `hooks.alarm_delay_min_sec` / `max_sec` | `10.0` / `30.0` | 钻开后警报随机延迟范围（秒） |
+
+## 开源协议与引用项目
+
+- 本项目基于 [MIT License](LICENSE) 开源。
+- **[VISE](https://github.com/letilav0/VISE)**（MIT License）：提供 Luau 脚本扩展运行时、原生桥接 API，以及本 Mod 引用的共享世界交互提示模块 `scripts/lib/prompt_helpers.luau`。
+- **SixNG**：用于离线地图门洞法线、室内实例与脚本索引分析。

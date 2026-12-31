@@ -2,6 +2,11 @@
 
 [中文](CHANGELOG.md)
 
+## v1.1.1 (2026-12-31)
+
+- Added bilingual in-game world prompts (auto-follows game language between `[F] 切割金库` and `[F] CUT VAULT`, customizable in config).
+- Clarified VISE installation paths across different runners and added the MIT License and open-source credits.
+
 ## v1.1.0 (2026-12-31)
 
 - Upgraded the vault minigame to native blowtorch cutting (with vanilla sparks and audio), skipping the phantom door-pull animation on completion.

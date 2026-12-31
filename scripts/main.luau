@@ -61,6 +61,8 @@ local state = {
 	alarm_fire_at = 0.0,
 	alarm_site = nil :: any,
 	resolved_lang = "en",
+	lang_resolved = false,
+	last_lang_poll = -10.0,
 }
 
 local function log_msg(msg: string)
@@ -72,12 +74,17 @@ local function resolve_prompt_language(): string
 	if cfg_lang == "zh" or cfg_lang == "en" then
 		return cfg_lang
 	end
-	local ok_l, lang_id = pcall(vise.native.call, "LOCALIZATION::GET_CURRENT_LANGUAGE", "->i32")
+	local ok_l, lang_id = pcall(vise.native.call, "LOCALIZATION::GET_CURRENT_LANGUAGE", "->u32")
 	if ok_l and type(lang_id) == "number" then
-		-- RAGE standard language IDs: 9 = Chinese Traditional, 12 = Chinese Simplified
-		local chosen = (lang_id == 9 or lang_id == 12) and "zh" or "en"
-		log_msg(string.format("Detected game language id=%d -> prompt_lang=%s", lang_id, chosen))
+		-- Target build returns a 32-bit language hash (0xB45136C5 = Simplified Chinese); also keep legacy 9/12
+		local chosen = (lang_id == 0xB45136C5 or lang_id == 9 or lang_id == 12) and "zh" or "en"
+		if not state.lang_resolved or chosen ~= state.resolved_lang then
+			log_msg(string.format("Detected game language hash=0x%08X -> prompt_lang=%s", lang_id, chosen))
+		end
 		return chosen
+	end
+	if not state.lang_resolved then
+		log_msg(string.format("Language detection failed (ok=%s val=%s) -> fallback en", tostring(ok_l), tostring(lang_id)))
 	end
 	return "en"
 end
@@ -1422,7 +1429,6 @@ local function init()
 		return
 	end
 	state.ready = true
-	state.resolved_lang = resolve_prompt_language()
 	state.phase = STATE_HAS_DRILL
 	state.status = string.format("Ready (%d vault sites) | Go to any vault door", #VAULT_SITES)
 	log_msg(state.status)
@@ -1626,6 +1632,19 @@ vise.on_tick(function(dt_seconds: number)
 
 	if not state.ready then
 		return
+	end
+
+	if not state.lang_resolved or (now - state.last_lang_poll >= 2.0) then
+		state.lang_resolved = true
+		state.last_lang_poll = now
+		local next_lang = resolve_prompt_language()
+		if next_lang ~= state.resolved_lang then
+			state.resolved_lang = next_lang
+			if state.vault_prompt and Prompt.exists(state.vault_prompt) then
+				Prompt.set_text(state.vault_prompt, get_prompt_text("drill_vault"))
+			end
+			log_msg("Switched live prompt language -> " .. next_lang)
+		end
 	end
 
 	local ped, has_pos, px, py, pz, heading = get_player()
