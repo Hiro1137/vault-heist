@@ -39,7 +39,7 @@
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE 单目录包清单 (v1.1.3)
+├── vise.mod.json                 # VISE 单目录包清单 (v1.1.4)
 ├── LICENSE                       # MIT 开源协议
 ├── README.md                     # 中文文档
 ├── README.en.md                  # English documentation

@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.md)
 
+## v1.1.4 (2026-12-31)
+
+- Cached each vault's `door_id` (calling `VISE::_DOOR_FIND_NEAREST` only once per vault/stream-in and reusing `O(1)` `VISE::_DOOR_GET_INFO` thereafter) and throttled in-bank door-open checks from `0.35s` to `1.0s`, eliminating recurring `~21ms` `vise-luau` perf hitches inside banks.
+
 ## v1.1.3 (2026-12-31)
 
 - Added low-power idle sleep: when roaming more than `50m` away from all vaults with no active jobs, coordinate polling drops to `4 Hz` (~`95%` fewer idle native calls).

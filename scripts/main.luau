@@ -39,6 +39,7 @@ local state = {
 	held_open_doors = {}, -- { door_id_str } kept open during ALARM_LOOTING
 	held_open_locked = {}, -- { [door_id_str] = true } once locked wide open
 	held_open_origin = nil :: any,
+	cached_door_ids = {}, -- { [site_id] = door_id_u64_str } avoids repeated full-pool _DOOR_FIND_NEAREST scans
 	last_door_hold_poll = 0.0,
 	drill_entity = nil,
 	cut_ptfx_handle = nil,
@@ -517,19 +518,41 @@ local function clear_vault_prompt()
 	state.vault_prompt_exists_poll = 0.0
 end
 
-local function is_any_door_open_near(x: number, y: number, z: number, radius: number): boolean
-	if not CONFIG.respect_vanilla_open_vault then
-		return false
+local function get_cached_door_info(site_id: string?, x: number, y: number, z: number, radius: number): (any, boolean, number, number)
+	if site_id then
+		local cached = state.cached_door_ids[site_id]
+		if is_nonzero_id(cached) then
+			local ok_i, found_i, _flags, open_ratio, target_ratio =
+				pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", cached)
+			if ok_i and found_i then
+				return cached, true, open_ratio or 0.0, target_ratio or 0.0
+			end
+			state.cached_door_ids[site_id] = nil
+		end
 	end
 	local ok, id = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", x, y, z, radius)
 	if not ok or not is_nonzero_id(id) then
-		return false
+		return nil, false, 0.0, 0.0
 	end
-	local thr = CONFIG.vanilla_open_threshold
+	if site_id then
+		state.cached_door_ids[site_id] = id
+	end
 	local ok_i, found_i, _flags, open_ratio, target_ratio =
 		pcall(vise.native.call, "VISE::_DOOR_GET_INFO", "u64->b,u32,f32,f32", id)
 	if ok_i and found_i then
-		if (open_ratio or 0) > thr or (target_ratio or 0) > thr then
+		return id, true, open_ratio or 0.0, target_ratio or 0.0
+	end
+	return id, false, 0.0, 0.0
+end
+
+local function is_any_door_open_near(x: number, y: number, z: number, radius: number, site_id: string?): boolean
+	if not CONFIG.respect_vanilla_open_vault then
+		return false
+	end
+	local _id, found_i, open_ratio, target_ratio = get_cached_door_info(site_id, x, y, z, radius)
+	if found_i then
+		local thr = CONFIG.vanilla_open_threshold
+		if open_ratio > thr or target_ratio > thr then
 			return true
 		end
 	end
@@ -548,10 +571,10 @@ local function update_vault_prompt(site, dist: number, px: number, py: number, p
 		return
 	end
 	local now = state.elapsed_sec
-	if state.vault_prompt_door_open_site_id ~= site.id or (now - state.vault_prompt_door_open_poll) >= 0.35 then
+	if state.vault_prompt_door_open_site_id ~= site.id or (now - state.vault_prompt_door_open_poll) >= 1.0 then
 		state.vault_prompt_door_open_site_id = site.id
 		state.vault_prompt_door_open_poll = now
-		state.vault_prompt_door_open = is_any_door_open_near(site.x, site.y, site.z, 2.5)
+		state.vault_prompt_door_open = is_any_door_open_near(site.x, site.y, site.z, 2.5, site.id)
 	end
 	if state.vault_prompt_door_open then
 		clear_vault_prompt()
@@ -625,11 +648,22 @@ local function clear_loot_props()
 	state.loot_items = {}
 end
 
-local function unlock_and_open_doors_near(x: number, y: number, z: number, radius: number): number
-	-- Single C++ nearest lookup (fast; avoids 1,250-door Lua loop hitch)
+local function unlock_and_open_doors_near(x: number, y: number, z: number, radius: number, site_id: string?): number
 	local matched = {}
-	local ok_n, nearest_id = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", x, y, z, radius)
-	if ok_n and is_nonzero_id(nearest_id) then
+	local nearest_id = nil
+	if site_id then
+		local cid, found_i = get_cached_door_info(site_id, x, y, z, radius)
+		if found_i and is_nonzero_id(cid) then
+			nearest_id = cid
+		end
+	end
+	if not nearest_id then
+		local ok_n, nid = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", x, y, z, radius)
+		if ok_n and is_nonzero_id(nid) then
+			nearest_id = nid
+		end
+	end
+	if nearest_id then
 		table.insert(matched, nearest_id)
 	end
 	state.held_open_doors = matched
@@ -1287,7 +1321,7 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		clear_native_minigame()
 		stop_cut_scenario(ped)
 		clear_drill_prop()
-		if is_any_door_open_near(site.x, site.y, site.z, 2.5) then
+		if is_any_door_open_near(site.x, site.y, site.z, 2.5, site.id) then
 			state.phase = STATE_HAS_DRILL
 			state.active_site = nil
 			state.drill_progress = 0.0
@@ -1295,7 +1329,7 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 			log_msg("Skipped " .. site.name .. ": door already opened by vanilla flow")
 			return
 		end
-		unlock_and_open_doors_near(site.x, site.y, site.z, CONFIG.door_unlock_radius)
+		unlock_and_open_doors_near(site.x, site.y, site.z, CONFIG.door_unlock_radius, site.id)
 		if dist3(px, py, pz, site.x, site.y, site.z) > 3.0 then
 			unlock_and_open_doors_near(px, py, pz, 4.0)
 		end
@@ -1673,6 +1707,9 @@ vise.on_tick(function(dt_seconds: number)
 
 	-- Detect UI language once per session / save reload (triggered when player ped handle changes)
 	if ped and vise.native.handle_valid(ped) and (ped ~= state.last_lang_ped or not state.lang_resolved) and now >= state.lang_retry_at then
+		if ped ~= state.last_lang_ped then
+			state.cached_door_ids = {}
+		end
 		local next_lang, ok_lang = resolve_prompt_language()
 		if ok_lang then
 			state.last_lang_ped = ped
@@ -1736,7 +1773,7 @@ vise.on_tick(function(dt_seconds: number)
 			local cd = is_on_cooldown(site.id)
 			if not cd then
 				if v_prompt_pressed or vise.input.just_pressed(CONFIG.key_interact) then
-					if is_any_door_open_near(site.x, site.y, site.z, 2.5) then
+					if is_any_door_open_near(site.x, site.y, site.z, 2.5, site.id) then
 						log_msg("Skipped prompt at " .. site.name .. ": door already open")
 					else
 						clear_vault_prompt()
