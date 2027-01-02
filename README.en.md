@@ -6,7 +6,7 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
 
 ## Key features
 
-- **Direct vault interaction across the map**: approaching any vault door automatically shows the native `[F] CUT VAULT` prompt at the center of the doorway; it hides automatically once the door is open.
+- **Direct vault interaction across the map**: approaching any vault door automatically shows `[F] CUT VAULT` prompt at the center of the doorway; it hides automatically once the door is open.
 - **Native cutting minigame**: starting a vault cut spawns an invisible, scaled container (`0.40x` scale + dynamic MLO room rebinding + 4s stream-in timeout & open-spot retry) strictly aligned to the doorway's portal normal, triggering the vanilla cutting animation, sparks, and audio; upon completion it clears automatically and opens the vault door.
   - The default `"container_cut"` mode uses the vanilla container cutting interaction, which requires the **Cut-Off Tool** unlocked through story progression; without it, the game shows the vanilla greyed-out `REQUIRES CUT-OFF TOOL` prompt.
 - **Vault doors locked open**: once drilled, the door swings open and is locked in the fully open state, so it will not close during escape or when pushed.
