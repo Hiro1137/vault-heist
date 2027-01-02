@@ -163,6 +163,8 @@ local CONFIG = {
 		container_side_offset_left = -0.25, -- auto lateral offset for left-hinged doors (mint_door_vault_01a_1m1_l)
 		container_side_offset_right = 0.30, -- auto lateral offset for right-hinged doors (mint_door_vault_01a_1m1_r)
 		container_alpha = 0, -- fully invisible (alpha=0) while keeping native blowtorch cutting active
+		container_spawn_timeout_sec = 4.0, -- timeout per container stream-in attempt before retrying
+		container_spawn_max_retries = 2, -- max automatic retries if container fails or times out
 		native_minigame_hash = 0xC52AEB1E, -- verified live playable mtype=6 minigame
 		native_anchor_model = "0xA8FDF57D9C40EC8C", -- compact solid non-interactable prop_am_phone_desk_02a (alpha=0 + invincible)
 		progress_rate = 0.22, -- fallback thermal bar: full drill takes ~4.5 s of active drilling
@@ -190,11 +192,13 @@ local CONFIG = {
 	prompts = {
 		zh = {
 			drill_vault = "切割金库",
+			cut_failed = "切割启动失败（请查日志）",
 			grab_cash = "拿取带标记的钞票",
 			grab_jewelry = "拿取珠宝",
 		},
 		en = {
 			drill_vault = "CUT VAULT",
+			cut_failed = "CUT FAILED (CHECK VISE.LOG)",
 			grab_cash = "GRAB MARKED CASH",
 			grab_jewelry = "GRAB JEWELRY",
 		},

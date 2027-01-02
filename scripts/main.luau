@@ -31,8 +31,12 @@ local state = {
 	-- Spawned props / loot state
 	vault_prompt = nil,
 	vault_prompt_site_id = nil,
+	vault_prompt_is_error = false,
 	vault_prompt_exists_poll = 0.0,
 	vault_prompt_retry_at = 0.0,
+	cut_fail_notice_until = 0.0,
+	cut_fail_notice_site_id = nil :: string?,
+	active_mg_mode = "container_cut",
 	vault_prompt_door_open = false,
 	vault_prompt_door_open_site_id = nil,
 	vault_prompt_door_open_poll = 0.0,
@@ -85,6 +89,10 @@ local function log_msg(msg: string)
 	end
 end
 
+local function log_error(msg: string)
+	vise.log("[open_all_vaults] ERROR: " .. msg)
+end
+
 local function resolve_prompt_language(): (string, boolean)
 	local cfg_lang = CONFIG.prompt_language
 	if cfg_lang == "zh" or cfg_lang == "en" then
@@ -115,6 +123,8 @@ local function get_prompt_text(key: string): string
 	end
 	if key == "drill_vault" then
 		return "CUT VAULT"
+	elseif key == "cut_failed" then
+		return "CUT FAILED (CHECK VISE.LOG)"
 	elseif key == "grab_jewelry" then
 		return "GRAB JEWELRY"
 	end
@@ -603,6 +613,7 @@ local function clear_vault_prompt()
 		state.vault_prompt = nil
 	end
 	state.vault_prompt_site_id = nil
+	state.vault_prompt_is_error = false
 	state.vault_prompt_exists_poll = 0.0
 end
 
@@ -710,27 +721,44 @@ local function update_vault_prompt(site, dist: number, px: number, py: number, p
 			end
 		end
 	end
+	local is_err_notice = (state.cut_fail_notice_site_id == site.id) and (now < state.cut_fail_notice_until)
+	if state.cut_fail_notice_site_id == site.id and now >= state.cut_fail_notice_until then
+		state.cut_fail_notice_site_id = nil
+		state.cut_fail_notice_until = 0.0
+	end
+	local prompt_text = get_prompt_text(is_err_notice and "cut_failed" or "drill_vault")
 	if state.vault_prompt_site_id == key and state.vault_prompt then
-		if (now - state.vault_prompt_exists_poll) < 0.5 then
+		if state.vault_prompt_is_error ~= is_err_notice then
+			if Prompt.exists(state.vault_prompt) then
+				Prompt.set_text(state.vault_prompt, prompt_text)
+				state.vault_prompt_is_error = is_err_notice
+				state.vault_prompt_exists_poll = now
+				return
+			end
+			clear_vault_prompt()
+		else
+			if (now - state.vault_prompt_exists_poll) < 0.5 then
+				return
+			end
+			state.vault_prompt_exists_poll = now
+			if Prompt.exists(state.vault_prompt) then
+				return
+			end
+			-- Prompt disappeared (e.g. script transition or temporary control loss); back off before recreating
+			clear_vault_prompt()
+			state.vault_prompt_retry_at = now + 1.0
 			return
 		end
-		state.vault_prompt_exists_poll = now
-		if Prompt.exists(state.vault_prompt) then
-			return
-		end
-		-- Prompt disappeared (e.g. script transition or temporary control loss); back off before recreating
-		clear_vault_prompt()
-		state.vault_prompt_retry_at = now + 1.0
-		return
 	end
 	if now < state.vault_prompt_retry_at then
 		return
 	end
 	clear_vault_prompt()
-	local pid, perr = Prompt.at(tx, ty, tz, get_prompt_text("drill_vault"))
+	local pid, perr = Prompt.at(tx, ty, tz, prompt_text)
 	if pid then
 		state.vault_prompt = pid
 		state.vault_prompt_site_id = key
+		state.vault_prompt_is_error = is_err_notice
 		state.vault_prompt_exists_poll = now
 		state.vault_prompt_retry_at = now + 1.0
 		local pd = dist3(px, py, pz, tx, ty, tz)
@@ -1023,6 +1051,8 @@ local function reset_robbery(reason: string)
 	state.total_collected = 0
 	state.alarm_pending = false
 	state.alarm_site = nil
+	state.cut_fail_notice_until = 0.0
+	state.cut_fail_notice_site_id = nil
 	state.status = reason
 	log_msg("Reset: " .. reason)
 end
@@ -1199,6 +1229,15 @@ local container_mg = {
 	scale = 0.40,
 	alpha = 255,
 	hdg_rad = 0.0,
+	model_hash = "0x30C4EDFF75B22870",
+	site_name = "",
+	spawn_elapsed = 0.0,
+	retry_count = 0,
+	max_retries = 2,
+	used_alt_pos = false,
+	bound_int = 0,
+	bound_room = 0,
+	last_room_poll = 0.0,
 	ready = false,
 	started_cut = false,
 	cut_done = false,
@@ -1237,6 +1276,12 @@ local function clear_container_minigame()
 	else
 		container_mg.ent = nil
 	end
+	container_mg.spawn_elapsed = 0.0
+	container_mg.retry_count = 0
+	container_mg.used_alt_pos = false
+	container_mg.bound_int = 0
+	container_mg.bound_room = 0
+	container_mg.last_room_poll = 0.0
 	container_mg.ready = false
 	container_mg.started_cut = false
 	container_mg.cut_done = false
@@ -1245,7 +1290,30 @@ local function clear_container_minigame()
 	container_mg.last_en0 = nil
 end
 
-local function start_container_minigame(site: any, px: number, py: number, pz: number, heading_rad: number)
+local function queue_container_spawn_request(px: number, py: number, pz: number, use_alt_pos: boolean): (boolean, string, boolean)
+	if vise.native.resolve("VISE::_CREATE_OBJECT_TRACKED") == nil or vise.native.resolve("VISE::_CREATE_RESULT") == nil then
+		return false, "VISE::_CREATE_OBJECT_TRACKED/_CREATE_RESULT unavailable (requires VISE v1.2.2+)", false
+	end
+	local sx, sy, sz = container_mg.cx, container_mg.cy, container_mg.cz
+	if use_alt_pos then
+		-- Retry spawn in open lobby space slightly in front of the player, then teleport into the doorway after scaling to 0.40x
+		sx = px - container_mg.in_x * 0.35
+		sy = py - container_mg.in_y * 0.35
+		sz = pz
+	end
+	local ok_c, req = pcall(vise.native.call, "VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", container_mg.model_hash, sx, sy, sz, true)
+	if ok_c and type(req) == "number" and req ~= 0 then
+		container_mg.req = req
+		container_mg.spawn_elapsed = 0.0
+		container_mg.used_alt_pos = use_alt_pos
+		log_msg(string.format("Container cut minigame queued at %s pos=(%.2f,%.2f,%.2f) alt=%s hdg_rad=%.3f req=%d",
+			container_mg.site_name, sx, sy, sz, tostring(use_alt_pos), container_mg.hdg_rad, req))
+		return true, "", true
+	end
+	return false, string.format("VISE::_CREATE_OBJECT_TRACKED refused (ok=%s req=%s)", tostring(ok_c), tostring(req)), true
+end
+
+local function start_container_minigame(site: any, px: number, py: number, pz: number, heading_rad: number): (boolean, string)
 	clear_container_minigame()
 	local dx, dy, dz = site.x, site.y, site.z + 1.15
 	local kdp = CONFIG.models.known_door_prompt_pos and CONFIG.models.known_door_prompt_pos[site.id]
@@ -1287,15 +1355,25 @@ local function start_container_minigame(site: any, px: number, py: number, pz: n
 	container_mg.side_off = side_off
 	container_mg.scale = scale
 	container_mg.hdg_rad = hdg_rad
-	local model_hash = (CONFIG.minigame and CONFIG.minigame.container_model) or "0x30C4EDFF75B22870"
-	local ok_c, req = pcall(vise.native.call, "VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", model_hash, cx, cy, cz, true)
-	if ok_c and type(req) == "number" and req ~= 0 then
-		container_mg.req = req
-		log_msg(string.format("Container cut minigame queued at %s center=(%.2f,%.2f,%.2f) hdg_rad=%.3f req=%d", site.name, cx, cy, cz, hdg_rad, req))
-	else
-		log_msg("Container cut minigame spawn failed -> falling back to native_tug")
-		start_native_minigame(site, px, py, pz, heading_rad)
+	container_mg.model_hash = (CONFIG.minigame and CONFIG.minigame.container_model) or "0x30C4EDFF75B22870"
+	container_mg.site_name = site.name or "?"
+	container_mg.retry_count = 0
+	container_mg.max_retries = (CONFIG.minigame and CONFIG.minigame.container_spawn_max_retries) or 2
+
+	local ok_q, err_q, can_retry = queue_container_spawn_request(px, py, pz, false)
+	if ok_q then
+		return true, ""
 	end
+	if can_retry and container_mg.max_retries > 0 then
+		container_mg.retry_count = 1
+		log_error(string.format("Container spawn refused at %s (%s) -> retrying at open spot", container_mg.site_name, err_q))
+		local ok_r2, err_r2 = queue_container_spawn_request(px, py, pz, true)
+		if ok_r2 then
+			return true, ""
+		end
+		return false, err_r2
+	end
+	return false, err_q
 end
 
 local function bind_container_to_ped_room(ent: any, ped: any)
@@ -1305,13 +1383,22 @@ local function bind_container_to_ped_room(ent: any, ped: any)
 	local ok_i, int_id = pcall(vise.native.call, "INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", ped)
 	local ok_r, room_key = pcall(vise.native.call, "INTERIOR::GET_ROOM_KEY_FROM_ENTITY", "h->u32", ped)
 	if ok_i and ok_r and type(int_id) == "number" and int_id ~= 0 and type(room_key) == "number" and room_key ~= 0 then
+		if int_id == container_mg.bound_int and room_key == container_mg.bound_room then
+			return
+		end
 		local ok_f = pcall(vise.native.call, "INTERIOR::FORCE_ROOM_FOR_ENTITY", "h,i32,u32->", ent, int_id, room_key)
+		if ok_f then
+			container_mg.bound_int = int_id
+			container_mg.bound_room = room_key
+		end
 		log_msg(string.format("Container FORCE_ROOM_FOR_ENTITY int=%d room=0x%08X ok=%s", int_id, room_key, tostring(ok_f)))
 	end
 end
 
-local function tick_container_minigame(now: number, ped: any): boolean
+local function tick_container_minigame(dt: number, now: number, ped: any, px: number, py: number, pz: number): (boolean, string?)
 	if container_mg.req ~= 0 then
+		container_mg.spawn_elapsed += dt
+		local timeout_sec = (CONFIG.minigame and CONFIG.minigame.container_spawn_timeout_sec) or 4.0
 		local ok_r, st, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", container_mg.req)
 		if ok_r and st == 2 and ent and vise.native.handle_valid(ent) then
 			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", container_mg.req)
@@ -1322,6 +1409,24 @@ local function tick_container_minigame(now: number, ped: any): boolean
 			local ok_sc = true
 			if scale ~= 1.0 then
 				ok_sc = pcall(vise.native.call, "OBJECT::_SET_OBJECT_SCALE", "h,f32->", ent, scale)
+				if not ok_sc then
+					log_error(string.format("OBJECT::_SET_OBJECT_SCALE(%.2f) failed at %s", scale, container_mg.site_name))
+				end
+			end
+			if container_mg.used_alt_pos then
+				pcall(
+					vise.native.call,
+					"ENTITY::SET_ENTITY_COORDS_NO_OFFSET",
+					"h,v3,b,b,b,f32->",
+					ent,
+					container_mg.cx,
+					container_mg.cy,
+					container_mg.cz,
+					false,
+					false,
+					false,
+					0.0
+				)
 			end
 			pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", ent, container_mg.hdg_rad)
 			pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ent, true)
@@ -1337,27 +1442,56 @@ local function tick_container_minigame(now: number, ped: any): boolean
 			pcall(vise.native.call, "ENTITY::_REQUEST_ENTITY_PROP_STATE_UPDATE", "h,i32,i32,i32->", ent, 0, 0, 0)
 			bind_container_to_ped_room(ent, ped)
 			container_mg.ready = true
+			container_mg.last_room_poll = now
 			if CONFIG.debug_logging == true then
 				local ok_ec, ex, ey, ez = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ent, true)
 				local ok_gh, actual_hdg = pcall(vise.native.call, "ENTITY::GET_ENTITY_HEADING", "h->f32", ent)
 				local ok_en, en0 = pcall(vise.native.call, "ENTITY::_GET_ENTITY_INTERACTION_ENABLED", "h,i32->b", ent, 0)
-				log_msg(string.format("Container cut minigame READY pos=(%.2f,%.2f,%.2f) scale=%.2f(ok=%s) want_hdg=%.3f actual_hdg=%.3f(ok=%s) en0=%s alpha=%d",
-					ex or 0, ey or 0, ez or 0, scale, tostring(ok_sc), container_mg.hdg_rad, actual_hdg or -999, tostring(ok_gh), tostring(ok_en and en0), alpha))
+				log_msg(string.format("Container cut minigame READY pos=(%.2f,%.2f,%.2f) alt=%s scale=%.2f(ok=%s) want_hdg=%.3f actual_hdg=%.3f(ok=%s) en0=%s alpha=%d",
+					ex or 0, ey or 0, ez or 0, tostring(container_mg.used_alt_pos), scale, tostring(ok_sc), container_mg.hdg_rad, actual_hdg or -999, tostring(ok_gh), tostring(ok_en and en0), alpha))
 			end
-		elseif ok_r and st ~= 0 and st ~= 1 then
+			return true, nil
+		end
+
+		local timed_out = container_mg.spawn_elapsed >= timeout_sec
+		local hard_failed = (not ok_r) or (st ~= 0 and st ~= 1)
+		if hard_failed or timed_out then
 			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", container_mg.req)
 			container_mg.req = 0
-			return false
+			local reason = if timed_out
+				then string.format("stream-in timed out after %.1fs (st=%s)", container_mg.spawn_elapsed, tostring(st))
+				elseif not ok_r then "VISE::_CREATE_RESULT call failed"
+				elseif st == 2 then "READY returned invalid entity handle"
+				else string.format("VISE::_CREATE_RESULT failed (st=%s)", tostring(st))
+			if container_mg.retry_count < container_mg.max_retries then
+				container_mg.retry_count += 1
+				log_error(string.format("Container spawn attempt %d failed at %s (%s) -> retrying at open spot", container_mg.retry_count, container_mg.site_name, reason))
+				local ok_q, err_q = queue_container_spawn_request(px, py, pz, true)
+				if ok_q then
+					return true, nil
+				end
+				return false, err_q
+			end
+			return false, string.format("container spawn failed after %d retries (%s)", container_mg.retry_count, reason)
 		end
-		return true
+		return true, nil
 	end
 
 	if not container_mg.ent or not vise.native.handle_valid(container_mg.ent) then
-		return false
+		if container_mg.cut_done then
+			return true, nil
+		end
+		return false, "container entity unloaded or became invalid before cut completed"
+	end
+
+	-- Layer 2 fallback: re-bind container room if initial bind missed or player crossed an MLO room boundary
+	if (now - container_mg.last_room_poll) >= 0.35 then
+		container_mg.last_room_poll = now
+		bind_container_to_ped_room(container_mg.ent, ped)
 	end
 
 	if now - container_mg.last_poll < 0.05 then
-		return true
+		return true, nil
 	end
 	container_mg.last_poll = now
 
@@ -1387,7 +1521,23 @@ local function tick_container_minigame(now: number, ped: any): boolean
 		end
 		log_msg(string.format("Container cut minigame completed (_IS_ENTITY_FULLY_LOOTED=true) -> CLEAR_PED_TASKS_IMMEDIATELY ok=%s", tostring(ok_clr)))
 	end
-	return true
+	return true, nil
+end
+
+local function abort_drill_with_error(ped: any, site: any, reason: string)
+	log_error(string.format("Vault cut aborted at %s: %s", site and site.name or "?", reason))
+	clear_container_minigame()
+	clear_native_minigame()
+	stop_cut_scenario(ped)
+	clear_drill_prop()
+	state.phase = STATE_HAS_DRILL
+	state.active_site = nil
+	state.drill_progress = 0.0
+	state.drill_heat = 0.0
+	state.overheat_timer = 0.0
+	state.cut_fail_notice_site_id = site and site.id or nil
+	state.cut_fail_notice_until = state.elapsed_sec + 3.5
+	state.vault_prompt_retry_at = 0.0
 end
 
 local function update_drill_minigame(dt: number, ped: any, px: number, py: number, pz: number)
@@ -1408,10 +1558,18 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		return
 	end
 
-	if container_mg.req ~= 0 or (container_mg.ent and vise.native.handle_valid(container_mg.ent)) then
-		tick_container_minigame(state.elapsed_sec, ped)
-	elseif CONFIG.minigame.use_native_minigame and (native_mg.req ~= 0 or native_mg.id ~= 0) then
-		tick_native_minigame()
+	if state.active_mg_mode == "container_cut" then
+		local ok_cm, fail_reason = tick_container_minigame(dt, state.elapsed_sec, ped, px, py, pz)
+		if not ok_cm and state.drill_progress < 1.0 then
+			abort_drill_with_error(ped, state.active_site, fail_reason or "unknown container spawn error")
+			return
+		end
+	elseif state.active_mg_mode == "native_tug" then
+		local ok_nm = tick_native_minigame()
+		if not ok_nm and state.drill_progress < 1.0 then
+			abort_drill_with_error(ped, state.active_site, "native_tug minigame failed to start or register")
+			return
+		end
 	else
 		if CONFIG.hooks.use_cut_ptfx_fallback then
 			update_cut_fx(dt, px, py, pz, get_player_heading(ped))
@@ -2145,7 +2303,7 @@ vise.on_tick(function(dt_seconds: number)
 			if next_lang ~= state.resolved_lang then
 				state.resolved_lang = next_lang
 				if state.vault_prompt and Prompt.exists(state.vault_prompt) then
-					Prompt.set_text(state.vault_prompt, get_prompt_text("drill_vault"))
+					Prompt.set_text(state.vault_prompt, get_prompt_text(state.vault_prompt_is_error and "cut_failed" or "drill_vault"))
 				end
 				log_msg("Switched live prompt language -> " .. next_lang)
 			end
@@ -2177,14 +2335,23 @@ vise.on_tick(function(dt_seconds: number)
 		reset_robbery("Reset by user (P)")
 		state.cooldowns = {}
 		save_cooldowns()
-		local cx, cy, cz, rad = px, py, pz, 4.0
+		local cid = nil
 		if state.nearest_site and state.nearest_site_dist <= 15.0 then
-			cx, cy, cz, rad = state.nearest_site.x, state.nearest_site.y, state.nearest_site.z, 3.0
+			local cached_id, found_i = get_cached_door_info(state.nearest_site.id, state.nearest_site.x, state.nearest_site.y, state.nearest_site.z, 3.5)
+			if found_i and is_nonzero_id(cached_id) then
+				cid = cached_id
+			end
+		else
+			local ok_cd, nid = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", px, py, pz, 4.0)
+			if ok_cd and is_nonzero_id(nid) then
+				cid = nid
+			end
 		end
-		local ok_cd, cid = pcall(vise.native.call, "VISE::_DOOR_FIND_NEAREST", "f32,f32,f32,f32->u64", cx, cy, cz, rad)
-		if ok_cd and is_nonzero_id(cid) then
+		if is_nonzero_id(cid) then
 			pcall(vise.native.call, "OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", cid, true, 1, 0, 0)
 			pcall(vise.native.call, "OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", cid, 0.0, true, 0)
+			state.vault_prompt_door_open = false
+			state.vault_prompt_door_open_poll = 0.0
 			log_msg("Reset vault door CLOSED via P: " .. cid)
 		end
 	end
@@ -2207,6 +2374,8 @@ vise.on_tick(function(dt_seconds: number)
 					else
 						clear_vault_prompt()
 						stop_cut_ptfx()
+						state.cut_fail_notice_until = 0.0
+						state.cut_fail_notice_site_id = nil
 						state.active_site = site
 						state.drill_progress = 0.0
 						state.drill_heat = 0.0
@@ -2214,9 +2383,14 @@ vise.on_tick(function(dt_seconds: number)
 						state.phase = STATE_DRILLING
 						local heading = get_player_heading(ped)
 						local mg_mode = (CONFIG.minigame and CONFIG.minigame.mode) or (CONFIG.minigame.use_native_minigame and "native_tug" or "thermal_bar")
+						state.active_mg_mode = mg_mode
 						if mg_mode == "container_cut" then
-							start_container_minigame(site, px, py, pz, heading)
-							log_msg("Started invisible container blowtorch cutting minigame at " .. site.name)
+							local ok_start, fail_reason = start_container_minigame(site, px, py, pz, heading)
+							if ok_start then
+								log_msg("Started invisible container blowtorch cutting minigame at " .. site.name)
+							else
+								abort_drill_with_error(ped, site, fail_reason)
+							end
 						elseif mg_mode == "native_tug" then
 							start_native_minigame(site, px, py, pz, heading)
 							log_msg("Started native minigame (0xC52AEB1E) at " .. site.name)

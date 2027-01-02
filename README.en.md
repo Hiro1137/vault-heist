@@ -6,8 +6,9 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
 
 ## Key features
 
-- **No prerequisites, drill immediately**: approaching any vault door automatically shows the native `[F] DRILL VAULT` prompt at the center of the doorway; it hides automatically once the door is open.
-- **Native blowtorch cutting minigame**: starting a vault drill spawns an invisible, scaled container (`0.40x` scale + MLO room binding) strictly aligned to the doorway's portal normal, triggering the vanilla blowtorch cutting animation, sparks and audio; upon completion it clears automatically and opens the vault door (can also switch back to `native_tug` in `config.luau`).
+- **Direct vault interaction across the map**: approaching any vault door automatically shows the native `[F] CUT VAULT` prompt at the center of the doorway; it hides automatically once the door is open.
+- **Native cutting minigame**: starting a vault cut spawns an invisible, scaled container (`0.40x` scale + dynamic MLO room rebinding + 4s stream-in timeout & open-spot retry) strictly aligned to the doorway's portal normal, triggering the vanilla cutting animation, sparks, and audio; upon completion it clears automatically and opens the vault door.
+  - The default `"container_cut"` mode uses the vanilla container cutting interaction, which requires the **Cut-Off Tool** unlocked through story progression; without it, the game shows the vanilla greyed-out `REQUIRES CUT-OFF TOOL` prompt. If you are on an early save without the tool, you can manually change `minigame.mode` to `"native_tug"` in `config.luau` (standalone mash-`R` minigame, no tool required).
 - **Vault doors locked open**: once drilled, the door swings open and is locked in the fully open state, so it will not close during escape or when pushed.
 - **Native alarm with a random 10–30 second delay**: every non-native bank triggers a real native robbery-site alarm and wanted level through the original robbery-site interface.
 - **100% native `[F]` marked cash (random / time-based quantity variation)**:
@@ -35,11 +36,17 @@ Common runner layouts (see the [official VISE install guide](https://github.com/
 - **Aura / LarpCity / CNF-Larp / DILIH / Jaxe / Sousa / MiniXS**: `packages/open_all_vaults/` inside `engine/` or `bin/` (next to the runner executable)
 - **Kelvaroq / Coroq**: `packages/open_all_vaults/` inside your extracted `VISE-Kelvaroq` folder
 
+## Troubleshooting
+
+- **`packages/` folder does not exist / creating it does nothing**: `packages/` is a **VISE (`v1.2+`)** folder, not a base game folder. Make sure **VISE `v1.2.2+`** is installed and running first, then extract the zip into your **VISE root folder** (the folder containing `vise_core.dll`, `vise.ini`, and `scripts/`) so the final file path is `<VISE-root>/packages/open_all_vaults/vise.mod.json` (avoid nesting `packages/packages/`).
+- **Pressing `[F] CUT VAULT` shows `REQUIRES CUT-OFF TOOL`**: your current save has not unlocked the vanilla Cut-Off Tool yet. To rob vaults on an early save without the tool, change `mode = "container_cut"` to `mode = "native_tug"` in `scripts/lib/config.luau`.
+- **Shows `CUT FAILED (CHECK VISE.LOG)`**: make sure you are running VISE `v1.2.2+` and inspect the `[open_all_vaults] ERROR:` line in `vise.log`.
+
 ## Directory layout
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE single-directory package manifest (v1.2.0)
+├── vise.mod.json                 # VISE single-directory package manifest (v1.2.1)
 ├── LICENSE                       # MIT License
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation

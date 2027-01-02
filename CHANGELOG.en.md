@@ -2,6 +2,13 @@
 
 [中文](CHANGELOG.md)
 
+## v1.2.1 (2027-01-02)
+
+- Hardened the invisible container cutting minigame with 3-layer spawn resilience: added a `4.0s` stream-in timeout and up to `2` automatic open-spot retries (spawning slightly behind the player in the lobby, scaling to `0.40x`, then teleporting cleanly into the doorway), plus `0.35s` dynamic `FORCE_ROOM_FOR_ENTITY` rebinding to prevent MLO portal culling.
+- Fixed silent stalls when container creation fails or an entity becomes invalid (prevented falling through into the headless `thermal_bar` branch): unrecoverable failures now cleanly reset state, write a forced `[open_all_vaults] ERROR:` line to `vise.log` (while keeping normal runs at 0 log lines), and show a 3.5-second native prompt (`CUT FAILED (CHECK VISE.LOG)` / `切割启动失败（请查日志）`); saves without the Cut-Off Tool continue to show the vanilla greyed-out `REQUIRES CUT-OFF TOOL` prompt.
+- Performance: `P`-key door reset now reuses the cached vault `door_id` instead of re-scanning the global door pool (`~30ms` hitch avoided) and refreshes the doorway prompt immediately after closing.
+- Docs: clarified the Cut-Off Tool story prerequisite for default `"container_cut"` mode and added troubleshooting steps for VISE `packages/` installation in `README.md` / `README.en.md`.
+
 ## v1.2.0 (2027-01-01)
 
 - Added **dynamic time-based vault cash variation** (`models.loot_variation`): reads in-game hour via `CLOCK::GET_CLOCK_HOURS` to shift tier weights across 4 business hour bands (late night / morning / afternoon / evening peak) over 10 zero-clipping native trolley Prop States (`sparse` `0x032FAAA9` / `low` 43–46 / `medium` 49–57 / `high` 64–67 stacks), supporting `time_based`, `random`, and `fixed` modes with per-vault anti-repeat stack selection.
