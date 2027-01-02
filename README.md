@@ -8,7 +8,7 @@
 
 - **全图金库直接触发**：靠近任意金库门自动在门洞正中弹出原生 `[F] 切割金库` / `[F] CUT VAULT` 提示，门已开时自动隐藏。
 - **原生焊枪切割小游戏**：触发切割时自动在金库门洞精准对齐一个全隐形缩放集装箱（`0.40x` 缩放 + 动态 MLO 房间绑定 + 4 秒超时换位重试），直接唤出原版切割动画、火花与音效；切完瞬间自动清理隐形实体并打开金库门。
-  - 默认 `"container_cut"` 模式使用原版集装箱切割交互，需主线已解锁切割工具（Cut-Off Tool）；未解锁时会显示原版灰色 `REQUIRES CUT-OFF TOOL` 提示。若使用未解锁工具的早期存档，可在 `config.luau` 将 `minigame.mode` 手动改为 `"native_tug"`（原版连按 `R` 小游戏，无需工具）。
+  - 默认 `"container_cut"` 模式使用原版集装箱切割交互，需主线已解锁切割工具（Cut-Off Tool）；未解锁时会显示原版灰色 `REQUIRES CUT-OFF TOOL` 提示。
 - **金库门全程锁死防回弹**：钻开后门自动甩开并锁死在全开状态，逃脱与推撞均不会自己关上。
 - **10 ~ 30 秒随机延迟原生警报**：全图非原生银行均通过真实原生抢劫点接口拉响银行警报与通缉星。
 - **100% 原生 `[F] 带标记的钞票`（支持随机 / 按游戏时间变化）**：
@@ -39,14 +39,14 @@
 ## 常见问题排查
 
 - **找不到 `packages/` 文件夹 / 自己新建后无效果**：`packages/` 属于 **VISE（`v1.2+`）**，不是游戏本体目录。请先确认已安装并正常运行 **VISE `v1.2.2+`**，再把压缩包内的 `packages/` 解压到包含 `vise_core.dll`、`vise.ini` 与 `scripts/` 的 **VISE 根目录**，确保最终路径为 `<VISE目录>/packages/open_all_vaults/vise.mod.json`（避免多套一层 `packages/packages/`）。
-- **按 `[F] 切割金库` 后提示 `REQUIRES CUT-OFF TOOL`**：说明当前存档尚未解锁原版切割工具（需推进主线解锁）。想在无工具存档中抢金库，可在 `scripts/lib/config.luau` 将 `mode = "container_cut"` 改为 `mode = "native_tug"`。
+- **按 `[F] 切割金库` 后提示 `REQUIRES CUT-OFF TOOL`**：说明当前存档尚未解锁原版切割工具，需推进主线解锁后才能使用切割功能。
 - **提示 `切割启动失败（请查日志）` / `CUT FAILED (CHECK VISE.LOG)`**：请确认 VISE 版本为 `v1.2.2+`，并查看 `vise.log` 中带 `[open_all_vaults] ERROR:` 的具体报错。
 
 ## 目录结构
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE 单目录包清单 (v1.2.1)
+├── vise.mod.json                 # VISE 单目录包清单 (v1.2.2)
 ├── LICENSE                       # MIT 开源协议
 ├── README.md                     # 中文文档
 ├── README.en.md                  # English documentation
@@ -65,7 +65,7 @@ open_all_vaults/
 | 配置项 / 按键 | 默认值 | 说明 |
 | :--- | :---: | :--- |
 | `[F]`（原生提示）/ `key_interact` | `F` / `"U"` | 触发钻门、拿取原生带标记钞票 |
-| `minigame.mode` | `"container_cut"` | 小游戏模式：`"container_cut"`（原生隐形焊枪切割）/ `"native_tug"`（原版连按 `R`）/ `"thermal_bar"`（简易进度条） |
+| `minigame.mode` | `"container_cut"` | 小游戏模式：`"container_cut"`（原生隐形焊枪切割）/ `"thermal_bar"`（按住备用键 `U` 简易切割） |
 | `prompt_language` | `"auto"` | 世界按键提示语言：`"auto"`（每次加载/读档时自动检测游戏语言）/ `"zh"`（中文）/ `"en"`（英文），文案可在 `prompts` 中自定义 |
 | `debug_logging` | `false` | 诊断日志开关：默认关闭，避免向 `vise.log` 写入多余调试日志；仅排查问题时设为 `true` |
 | **`key_abort`（可自定义重置键）** | `"P"` | 取消当前钻门，或重置状态并关闭附近金库门（可改成任意按键如 `"K"` / `"F9"`，设为 `nil` 可禁用） |

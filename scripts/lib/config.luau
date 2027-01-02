@@ -149,13 +149,11 @@ local CONFIG = {
 	respect_vanilla_open_vault = true,
 	vanilla_open_threshold = 0.05,
 
-	-- Drill / Native Minigame tuning
+	-- Drill / Cutting Minigame tuning
 	minigame = {
 		-- "container_cut": scaled invisible container blowtorch cutting minigame
-		-- "native_tug":    native standalone minigame 0xC52AEB1E (rapid R press, verified across all 18 vaults)
-		-- "thermal_bar":   fallback hold-U thermal drill HUD bar
+		-- "thermal_bar":   fallback hold-U thermal drill
 		mode = "container_cut",
-		use_native_minigame = true,
 		container_model = "0x30C4EDFF75B22870",
 		container_scale = 0.40, -- 0.40x scale (~2.4m long, ~1.04m tall)
 		container_door_depth = 1.15, -- half-len ~1.21m -> doors sit ~0.06m flush with vault door
@@ -165,8 +163,6 @@ local CONFIG = {
 		container_alpha = 0, -- fully invisible (alpha=0) while keeping native blowtorch cutting active
 		container_spawn_timeout_sec = 4.0, -- timeout per container stream-in attempt before retrying
 		container_spawn_max_retries = 2, -- max automatic retries if container fails or times out
-		native_minigame_hash = 0xC52AEB1E, -- verified live playable mtype=6 minigame
-		native_anchor_model = "0xA8FDF57D9C40EC8C", -- compact solid non-interactable prop_am_phone_desk_02a (alpha=0 + invincible)
 		progress_rate = 0.22, -- fallback thermal bar: full drill takes ~4.5 s of active drilling
 		heat_rate = 0.34, -- heat gained per second while holding U
 		cool_rate = 0.42, -- heat cooled per second while releasing U
@@ -233,7 +229,6 @@ local CONFIG = {
 		drill_anim_name = nil,
 		alarm_sound_name = nil,
 		alarm_sound_set = nil,
-		native_minigame_script_id = nil,
 	},
 }
 

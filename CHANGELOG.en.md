@@ -2,6 +2,10 @@
 
 [中文](CHANGELOG.md)
 
+## v1.2.2 (2027-01-02)
+
+- Completely removed the legacy `native_tug` (`0xC52AEB1E`) fallback minigame code, config keys, and documentation references (`main.luau` trimmed by 148 lines); early saves without the Cut-Off Tool keep the vanilla greyed-out `REQUIRES CUT-OFF TOOL` prompt.
+
 ## v1.2.1 (2027-01-02)
 
 - Hardened the invisible container cutting minigame with 3-layer spawn resilience: added a `4.0s` stream-in timeout and up to `2` automatic open-spot retries (spawning slightly behind the player in the lobby, scaling to `0.40x`, then teleporting cleanly into the doorway), plus `0.35s` dynamic `FORCE_ROOM_FOR_ENTITY` rebinding to prevent MLO portal culling.

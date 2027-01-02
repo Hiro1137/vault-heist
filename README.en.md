@@ -8,7 +8,7 @@ Removes the vanilla restriction that vaults can only be robbed after an armored 
 
 - **Direct vault interaction across the map**: approaching any vault door automatically shows the native `[F] CUT VAULT` prompt at the center of the doorway; it hides automatically once the door is open.
 - **Native cutting minigame**: starting a vault cut spawns an invisible, scaled container (`0.40x` scale + dynamic MLO room rebinding + 4s stream-in timeout & open-spot retry) strictly aligned to the doorway's portal normal, triggering the vanilla cutting animation, sparks, and audio; upon completion it clears automatically and opens the vault door.
-  - The default `"container_cut"` mode uses the vanilla container cutting interaction, which requires the **Cut-Off Tool** unlocked through story progression; without it, the game shows the vanilla greyed-out `REQUIRES CUT-OFF TOOL` prompt. If you are on an early save without the tool, you can manually change `minigame.mode` to `"native_tug"` in `config.luau` (standalone mash-`R` minigame, no tool required).
+  - The default `"container_cut"` mode uses the vanilla container cutting interaction, which requires the **Cut-Off Tool** unlocked through story progression; without it, the game shows the vanilla greyed-out `REQUIRES CUT-OFF TOOL` prompt.
 - **Vault doors locked open**: once drilled, the door swings open and is locked in the fully open state, so it will not close during escape or when pushed.
 - **Native alarm with a random 10–30 second delay**: every non-native bank triggers a real native robbery-site alarm and wanted level through the original robbery-site interface.
 - **100% native `[F]` marked cash (random / time-based quantity variation)**:
@@ -39,14 +39,14 @@ Common runner layouts (see the [official VISE install guide](https://github.com/
 ## Troubleshooting
 
 - **`packages/` folder does not exist / creating it does nothing**: `packages/` is a **VISE (`v1.2+`)** folder, not a base game folder. Make sure **VISE `v1.2.2+`** is installed and running first, then extract the zip into your **VISE root folder** (the folder containing `vise_core.dll`, `vise.ini`, and `scripts/`) so the final file path is `<VISE-root>/packages/open_all_vaults/vise.mod.json` (avoid nesting `packages/packages/`).
-- **Pressing `[F] CUT VAULT` shows `REQUIRES CUT-OFF TOOL`**: your current save has not unlocked the vanilla Cut-Off Tool yet. To rob vaults on an early save without the tool, change `mode = "container_cut"` to `mode = "native_tug"` in `scripts/lib/config.luau`.
+- **Pressing `[F] CUT VAULT` shows `REQUIRES CUT-OFF TOOL`**: your current save has not unlocked the vanilla Cut-Off Tool yet; unlock it through story progression to cut vaults open.
 - **Shows `CUT FAILED (CHECK VISE.LOG)`**: make sure you are running VISE `v1.2.2+` and inspect the `[open_all_vaults] ERROR:` line in `vise.log`.
 
 ## Directory layout
 
 ```text
 open_all_vaults/
-├── vise.mod.json                 # VISE single-directory package manifest (v1.2.1)
+├── vise.mod.json                 # VISE single-directory package manifest (v1.2.2)
 ├── LICENSE                       # MIT License
 ├── README.md                     # Chinese documentation
 ├── README.en.md                  # English documentation
@@ -65,7 +65,7 @@ open_all_vaults/
 | Setting / key | Default | Description |
 | :--- | :---: | :--- |
 | `[F]` (native prompt) / `key_interact` | `F` / `"U"` | Drill the door and take native marked cash |
-| `minigame.mode` | `"container_cut"` | Minigame mode: `"container_cut"` (native invisible blowtorch cut) / `"native_tug"` (mash `R`) / `"thermal_bar"` (hold-key bar) |
+| `minigame.mode` | `"container_cut"` | Minigame mode: `"container_cut"` (native invisible blowtorch cut) / `"thermal_bar"` (hold `U` fallback) |
 | `prompt_language` | `"auto"` | World prompt language: `"auto"` (detected once per load/save reload) / `"zh"` (Chinese) / `"en"` (English); text is customizable in `prompts` |
 | `debug_logging` | `false` | Diagnostic logging to `vise.log`: disabled by default to avoid log noise; set `true` only when troubleshooting |
 | **`key_abort` (customizable reset key)** | `"P"` | Cancel the current drill, or reset state and close nearby vault doors (change to any key such as `"K"` / `"F9"`; set to `nil` to disable) |

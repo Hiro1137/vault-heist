@@ -1,7 +1,7 @@
 -- Vault Heist (VISE Luau single-folder package)
 -- Flow:
 --   1. HAS_DRILL     -> Go to any of the 18 verified vault sites (17 banks + 1 jewelry store)
---   2. DRILLING      -> Cut vault door via invisible scaled container blowtorch minigame (or native_tug / thermal_bar)
+--   2. DRILLING      -> Cut vault door via invisible scaled container blowtorch minigame (or thermal_bar)
 --   3. ALARM_LOOTING -> Delayed native alarm + wanted stars; native silver trolley [F] marked cash inside
 --   4. ESCAPE        -> Leave vault & lose wanted level to finish heist and start cooldown
 
@@ -1073,141 +1073,6 @@ local function find_nearest_site(px: number, py: number, pz: number)
 	return best, math.sqrt(best_d2)
 end
 
-local native_mg = {
-	id = 0,
-	ent = nil :: any,
-	req = 0,
-	ready = false,
-	last_prog = -1.0,
-	base_prog = -1.0,
-	heading_deg = 0.0,
-}
-
-local function clear_native_minigame()
-	if native_mg.id ~= 0 then
-		pcall(vise.native.call, "PLAYER::_UNREGISTER_STANDALONE_INTERACTION", "i32->", native_mg.id)
-		native_mg.id = 0
-	end
-	if native_mg.req ~= 0 then
-		pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", native_mg.req)
-		native_mg.req = 0
-	end
-	if native_mg.ent and vise.native.handle_valid(native_mg.ent) then
-		local ent = native_mg.ent
-		native_mg.ent = nil
-		pcall(vise.native.call, "ENTITY::SET_ENTITY_VISIBLE", "h,b,b->", ent, false, false)
-		pcall(vise.native.call, "ENTITY::SET_ENTITY_COLLISION", "h,b,b->", ent, false, false)
-		delete_prop(ent, false)
-	else
-		native_mg.ent = nil
-	end
-	native_mg.ready = false
-	native_mg.last_prog = -1.0
-	native_mg.base_prog = -1.0
-end
-
-local function start_native_minigame(site: any, px: number, py: number, pz: number, heading_rad: number)
-	clear_native_minigame()
-	-- Align minigame (R) icon with the exact [F] DRILL VAULT doorway center, nudged 0.22m toward player so door collision doesn't occlude LOS
-	local dx, dy, dz = site.x, site.y, site.z + 1.15
-	local kdp = CONFIG.models.known_door_prompt_pos and CONFIG.models.known_door_prompt_pos[site.id]
-	if kdp then
-		dx, dy, dz = kdp.x, kdp.y, kdp.z
-	end
-	local vx, vy = px - dx, py - dy
-	local dlen = math.sqrt(vx * vx + vy * vy)
-	local tx, ty, tz = dx, dy, dz + 0.30
-	if dlen > 0.05 then
-		local nudge = math.max(0.22, math.min(0.42, dlen - 0.55))
-		tx = dx + (vx / dlen) * nudge
-		ty = dy + (vy / dlen) * nudge
-	end
-	native_mg.heading_deg = (math.deg(heading_rad) + 180.0) % 360.0
-	local anchor_model = CONFIG.minigame.native_anchor_model or "0xA8FDF57D9C40EC8C"
-	local ok_c, req = pcall(vise.native.call, "VISE::_CREATE_OBJECT_TRACKED", "u64,v3,b->u32", anchor_model, tx, ty, tz, true)
-	if ok_c and type(req) == "number" and req ~= 0 then
-		native_mg.req = req
-		log_msg(string.format("Native minigame 0x%08X anchor queued at (%.2f, %.2f, %.2f) door=(%.2f,%.2f,%.2f) req=%d",
-			CONFIG.minigame.native_minigame_hash or 0xC52AEB1E, tx, ty, tz, dx, dy, dz, req))
-	else
-		log_msg("Native minigame anchor spawn failed -> falling back to thermal bar")
-	end
-end
-
-local function tick_native_minigame(): boolean
-	if native_mg.req ~= 0 then
-		local ok_r, st, ent = pcall(vise.native.call, "VISE::_CREATE_RESULT", "u32->i32,h", native_mg.req)
-		if ok_r and st == 2 and ent and vise.native.handle_valid(ent) then
-			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", native_mg.req)
-			native_mg.req = 0
-			native_mg.ent = ent
-			pcall(vise.native.call, "ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ent, true)
-			pcall(vise.native.call, "ENTITY::SET_ENTITY_INVINCIBLE", "h,b->", ent, true)
-			pcall(vise.native.call, "ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", ent, 0, false)
-			local mg_hash = CONFIG.minigame.native_minigame_hash or 0xC52AEB1E
-			local ok_reg, id = pcall(
-				vise.native.call,
-				"PLAYER::_REGISTER_STANDALONE_INTERACTION",
-				"u32,v3,h,v3,b,b,i32,b->i32",
-				mg_hash,
-				0.0,
-				0.0,
-				0.0,
-				ent,
-				0.0,
-				0.0,
-				-0.30,
-				true,
-				false,
-				0,
-				false
-			)
-			if ok_reg and type(id) == "number" and id ~= 0 then
-				native_mg.id = id
-				pcall(vise.native.call, "PLAYER::_REQUEST_INTERACTION_PRIORITY", "i32,u32->", id, 0x904757EF)
-				for _, fl in ipairs({ 0xF9B887A1, 0x832C49A4, 0xA2A940D6, 0xC489216E, 0x22BF81F1 }) do
-					pcall(vise.native.call, "PLAYER::_ADD_INTERACTION_OPTION_FLAG", "i32,u32->", id, fl)
-				end
-				pcall(vise.native.call, "PLAYER::_GRANT_INTERACTION", "i32->", id)
-				native_mg.ready = true
-				log_msg(string.format("Native minigame 0x%08X registered (id=%d)", mg_hash, id))
-			else
-				log_msg("Native minigame register failed -> aborting")
-				clear_native_minigame()
-				return false
-			end
-		elseif ok_r and st ~= 0 and st ~= 1 then
-			pcall(vise.native.call, "VISE::_CREATE_RELEASE", "u32->b", native_mg.req)
-			native_mg.req = 0
-			return false
-		end
-		return true
-	end
-
-	if native_mg.id ~= 0 then
-		local ok_p, prog = pcall(vise.native.call, "PLAYER::_GET_MINIGAME_INTERACTION_PROGRESS", "i32->f32", native_mg.id)
-		local ok_done, done = pcall(vise.native.call, "PLAYER::_GET_HAS_INTERACTION_BEEN_COMPLETED", "i32->b", native_mg.id)
-		if ok_p and type(prog) == "number" and prog >= 0 then
-			if native_mg.base_prog < 0 or prog < native_mg.base_prog then
-				native_mg.base_prog = prog
-			end
-			local span = 1.0 - native_mg.base_prog
-			local norm = (span > 0.05) and math.clamp((prog - native_mg.base_prog) / span, 0.0, 1.0) or prog
-			state.drill_progress = norm
-			if math.abs(prog - native_mg.last_prog) > 0.05 then
-				native_mg.last_prog = prog
-				log_msg(string.format("Native minigame raw=%.2f display=%.2f (id=%d)", prog, norm, native_mg.id))
-			end
-		end
-		if (ok_done and done) or (ok_p and type(prog) == "number" and prog >= 0.99) then
-			state.drill_progress = 1.0
-			clear_native_minigame()
-		end
-		return true
-	end
-	return false
-end
-
 local queue_native_trolley_fill: (site: any, kt: any, heading_rad: number, only_if_looted: boolean) -> ()
 local queue_spawned_native_trolley: (site: any, stp: any, heading_rad: number) -> ()
 
@@ -1527,7 +1392,6 @@ end
 local function abort_drill_with_error(ped: any, site: any, reason: string)
 	log_error(string.format("Vault cut aborted at %s: %s", site and site.name or "?", reason))
 	clear_container_minigame()
-	clear_native_minigame()
 	stop_cut_scenario(ped)
 	clear_drill_prop()
 	state.phase = STATE_HAS_DRILL
@@ -1544,7 +1408,6 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 	local walked_away = state.active_site ~= nil and dist3(px, py, pz, state.active_site.x, state.active_site.y, state.active_site.z) > 18.0
 	if walked_away or (CONFIG.key_abort and vise.input.just_pressed(CONFIG.key_abort)) then
 		clear_container_minigame()
-		clear_native_minigame()
 		stop_cut_scenario(ped)
 		clear_drill_prop()
 		state.phase = STATE_HAS_DRILL
@@ -1562,12 +1425,6 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 		local ok_cm, fail_reason = tick_container_minigame(dt, state.elapsed_sec, ped, px, py, pz)
 		if not ok_cm and state.drill_progress < 1.0 then
 			abort_drill_with_error(ped, state.active_site, fail_reason or "unknown container spawn error")
-			return
-		end
-	elseif state.active_mg_mode == "native_tug" then
-		local ok_nm = tick_native_minigame()
-		if not ok_nm and state.drill_progress < 1.0 then
-			abort_drill_with_error(ped, state.active_site, "native_tug minigame failed to start or register")
 			return
 		end
 	else
@@ -1598,7 +1455,6 @@ local function update_drill_minigame(dt: number, ped: any, px: number, py: numbe
 	if state.drill_progress >= 1.0 and state.active_site then
 		local site = state.active_site
 		clear_container_minigame()
-		clear_native_minigame()
 		stop_cut_scenario(ped)
 		clear_drill_prop()
 		if is_any_door_open_near(site.x, site.y, site.z, 2.5, site.id) then
@@ -2382,7 +2238,7 @@ vise.on_tick(function(dt_seconds: number)
 						state.overheat_timer = 0.0
 						state.phase = STATE_DRILLING
 						local heading = get_player_heading(ped)
-						local mg_mode = (CONFIG.minigame and CONFIG.minigame.mode) or (CONFIG.minigame.use_native_minigame and "native_tug" or "thermal_bar")
+						local mg_mode = (CONFIG.minigame and CONFIG.minigame.mode) or "container_cut"
 						state.active_mg_mode = mg_mode
 						if mg_mode == "container_cut" then
 							local ok_start, fail_reason = start_container_minigame(site, px, py, pz, heading)
@@ -2391,9 +2247,6 @@ vise.on_tick(function(dt_seconds: number)
 							else
 								abort_drill_with_error(ped, site, fail_reason)
 							end
-						elseif mg_mode == "native_tug" then
-							start_native_minigame(site, px, py, pz, heading)
-							log_msg("Started native minigame (0xC52AEB1E) at " .. site.name)
 						else
 							if CONFIG.hooks.use_cut_ptfx_fallback and CONFIG.hooks.cut_ptfx_asset_hash then
 								pcall(vise.native.call, "STREAMING::REQUEST_NAMED_PTFX_ASSET", "u32->", CONFIG.hooks.cut_ptfx_asset_hash)
@@ -2422,7 +2275,6 @@ if type(vise.on_unload) == "function" then
 		end
 		if reason ~= "shutdown" then
 			clear_container_minigame()
-			clear_native_minigame()
 			clear_drill_prop()
 			clear_loot_props()
 			clear_vault_prompt()
